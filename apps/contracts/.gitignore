@@ -3,6 +3,9 @@ coverage*
 build
 artifacts
 cache
+cache_forge/
+out/
+lib/
 hardhat_build/
 play/
 .env
