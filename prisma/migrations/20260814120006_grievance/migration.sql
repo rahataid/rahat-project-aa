@@ -32,3 +32,6 @@ CREATE TABLE "tbl_grievances" (
 -- CreateIndex
 CREATE UNIQUE INDEX "tbl_grievances_uuid_key" ON "tbl_grievances"("uuid");
 
+
+-- AlterTable
+ALTER TABLE "tbl_grievances" ADD COLUMN "grievanceDocuments" JSONB;

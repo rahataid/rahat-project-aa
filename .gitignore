@@ -79,4 +79,5 @@ mainnet-stellar-seed.md
 CLAUDE.md
 .mcp.json
 .swarm
-.sisyphus
+.sisyphusdb_backups/
+db_backups/
