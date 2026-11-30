@@ -1,7 +1,10 @@
 // Server-side catalog of downloadable dashboard reports. The ids and tab keys
 // intentionally match the UI catalog so the frontend can offer the same list.
 
-export type ReportFormat = 'xlsx' | 'pdf';
+export type ReportFormat = 'xlsx' | 'pdf' | 'docx';
+
+/** Every dashboard report is offered in all supported formats. */
+export const ALL_REPORT_FORMATS: ReportFormat[] = ['xlsx', 'pdf', 'docx'];
 
 export type StatSource = 'benefStats' | 'triggeersStats' | 'tokenStats';
 
@@ -48,15 +51,21 @@ export type DashboardReportSummary = {
   formats: ReportFormat[];
 };
 
+/** Report list plus the English strings the UI must send translations for. */
+export type DashboardReportCatalog = {
+  reports: DashboardReportSummary[];
+  labels: string[];
+};
+
 const flood2026 = (
   id: string,
   title: string,
-  names: string[],
+  names: string[]
 ): ReportDefinition => ({
   id,
   configKey: id,
   title,
-  formats: ['xlsx', 'pdf'],
+  formats: ALL_REPORT_FORMATS,
   layout: 'flood26',
   requiresFlood2026: true,
   selections: [{ source: 'benefStats', names }],
@@ -67,7 +76,7 @@ export const DASHBOARD_REPORT_DEFINITIONS: ReportDefinition[] = [
     id: 'overview',
     configKey: '',
     title: 'Project Overview',
-    formats: ['xlsx', 'pdf'],
+    formats: ALL_REPORT_FORMATS,
     layout: 'overview',
     selections: [{ source: 'triggeersStats', prefixes: ['ACTIVITIES_'] }],
   },
@@ -76,7 +85,7 @@ export const DASHBOARD_REPORT_DEFINITIONS: ReportDefinition[] = [
     id: 'activity-overview',
     configKey: 'activitiesOverview',
     title: 'Activity Overview',
-    formats: ['xlsx', 'pdf'],
+    formats: ALL_REPORT_FORMATS,
     layout: 'activitiesOverview',
     selections: [],
   },
@@ -84,7 +93,7 @@ export const DASHBOARD_REPORT_DEFINITIONS: ReportDefinition[] = [
     id: 'beneficiary-demographics',
     configKey: 'beneficiaryDemographics',
     title: 'Beneficiary Demographics',
-    formats: ['xlsx', 'pdf'],
+    formats: ALL_REPORT_FORMATS,
     layout: 'beneficiary',
     selections: [
       {
@@ -104,7 +113,7 @@ export const DASHBOARD_REPORT_DEFINITIONS: ReportDefinition[] = [
     id: 'flood-survey-data',
     configKey: 'floodSurveyData',
     title: 'Flood Survey Data',
-    formats: ['xlsx', 'pdf'],
+    formats: ALL_REPORT_FORMATS,
     layout: 'floodSurvey',
     selections: [
       {
@@ -121,7 +130,7 @@ export const DASHBOARD_REPORT_DEFINITIONS: ReportDefinition[] = [
     id: 'heatwave-survey-data',
     configKey: 'heatwaveSurveyData',
     title: 'Heatwave Survey Data',
-    formats: ['xlsx', 'pdf'],
+    formats: ALL_REPORT_FORMATS,
     layout: 'generic',
     selections: [
       {
@@ -141,7 +150,7 @@ export const DASHBOARD_REPORT_DEFINITIONS: ReportDefinition[] = [
     id: 'token-stats',
     configKey: 'tokenStats',
     title: 'Token Stats',
-    formats: ['xlsx', 'pdf'],
+    formats: ALL_REPORT_FORMATS,
     layout: 'generic',
     selections: [{ source: 'tokenStats' }],
   },
@@ -149,7 +158,7 @@ export const DASHBOARD_REPORT_DEFINITIONS: ReportDefinition[] = [
     id: 'access-inclusion',
     configKey: 'accessInclusion',
     title: 'Access & Inclusion',
-    formats: ['xlsx', 'pdf'],
+    formats: ALL_REPORT_FORMATS,
     layout: 'access',
     selections: [
       {
@@ -170,7 +179,7 @@ export const DASHBOARD_REPORT_DEFINITIONS: ReportDefinition[] = [
     id: 'communication-outreach',
     configKey: 'communicationOutreach',
     title: 'Communication & Outreach',
-    formats: ['xlsx', 'pdf'],
+    formats: ALL_REPORT_FORMATS,
     layout: 'communication',
     selections: [
       { source: 'benefStats', names: ['STAKEHOLDERS_TOTAL'] },
@@ -263,7 +272,9 @@ export const FLOOD_CHART_LABELS: Record<string, string> = {
  * is a table here. Every other stat charts itself: buckets become one donut,
  * series (age × gender, yes/no per category) become a donut grid.
  */
-export const FLOOD_CHARTLESS_STATS = new Set<string>(['FLOOD26_HOUSEHOLD_KPIS']);
+export const FLOOD_CHARTLESS_STATS = new Set<string>([
+  'FLOOD26_HOUSEHOLD_KPIS',
+]);
 
 /** Labels for bucket/series ids, mirroring the dashboard translations. */
 export const VALUE_LABELS: Record<string, string> = {
@@ -381,7 +392,8 @@ export const STAT_LABELS: Record<string, string> = {
   COOLING_APPLIANCES_AVAILABLE_AT_HOME: 'Cooling Appliances at Home',
   SAFE_DRINKING_WATER_AVAILABLE_AT_WORK: 'Safe Drinking Water at Work',
   IS_WORKPLACE_SAFE_DURING_EXTREME_HEAT: 'Workplace Safe During Extreme Heat',
-  DISTANCE_TO_THE_NEAREST_HEALTH_FACILITY: 'Distance to Nearest Health Facility',
+  DISTANCE_TO_THE_NEAREST_HEALTH_FACILITY:
+    'Distance to Nearest Health Facility',
   TYPE_OF_HOUSE: 'Type of House',
   FLOOD26_HOUSEHOLD_KPIS: 'Population Covered',
   FLOOD26_HOUSEHOLD_SIZE: 'Household Size Distribution',
@@ -395,8 +407,7 @@ export const STAT_LABELS: Record<string, string> = {
   FLOOD26_PRIVATE_LAND: 'Agricultural Land Holding',
   FLOOD26_LEASED_LAND: 'Leased Land',
   FLOOD26_SOCIAL_PROTECTION: 'Social Protection Coverage',
-  FLOOD26_ELIGIBLE_NOT_RECEIVING_SS:
-    'Eligible Not Receiving Social Security',
+  FLOOD26_ELIGIBLE_NOT_RECEIVING_SS: 'Eligible Not Receiving Social Security',
   FLOOD26_ROOF_TYPE: 'Roof Type',
   FLOOD26_WALL_TYPE: 'Wall Type',
   FLOOD26_FLOOR_TYPE: 'Floor Type',

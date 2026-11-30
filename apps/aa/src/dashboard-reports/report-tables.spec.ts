@@ -1,12 +1,23 @@
 import * as XLSX from 'xlsx-js-style';
 import {
+  buildDocx,
   buildExcel,
+  buildExcelDocument,
   buildPdf,
   DashboardStats,
   formatGeneratedAt,
+  localizeTables,
   ReportChart,
   reportHasData,
+  toReportFile,
 } from './report-file.builder';
+import {
+  localizeDigits,
+  normalizeTranslations,
+  reportNumber,
+  reportPageLabel,
+  reportText,
+} from './report-labels';
 import { buildReportTables } from './report-tables';
 import { DASHBOARD_REPORT_DEFINITIONS } from './report.config';
 
@@ -21,6 +32,27 @@ const emptyStats = (): DashboardStats => ({
   triggeersStats: [],
   tokenStats: {},
 });
+
+/** The UI sends these pairs from messages/en.json + messages/ne.json. */
+const neTranslations: Record<string, string> = {
+  Summary: 'सिंहावलोकन',
+  Metric: 'संकेतक',
+  Count: 'संख्या',
+  Value: 'संख्या',
+  'Total Respondents': 'कुल उत्तरदाताहरू',
+  'Gender Distribution': 'लैङ्गिक वितरण',
+  Male: 'पुरुष',
+  Female: 'महिला',
+  Completed: 'सम्पन्न भयो',
+  Remaining: 'बाँकी',
+  Community: 'समुदाय',
+  'FM Radio': 'एफ.एम. रेडियो',
+  'Mobile Phone SMS': 'मोबाइल फोन एसएमएस',
+  Newspaper: 'पत्रिका',
+  "People's Representatives": 'जनप्रतिनिधि',
+  Relatives: 'नातेदार',
+  'Social Media': 'सामाजिक सञ्जाल',
+};
 
 describe('buildReportTables', () => {
   it('exports project overview as phase rows with totals', () => {
@@ -144,30 +176,37 @@ describe('buildReportTables', () => {
     });
     expect(tables[2].charts?.[0].categories).toEqual(['Awareness', 'Relief']);
 
-    const workbook = XLSX.read(buildExcel('Activity Overview', 'Flood 2026', tables), {
-      type: 'buffer',
-    });
+    const workbook = XLSX.read(
+      buildExcel('Activity Overview', 'Flood 2026', tables),
+      {
+        type: 'buffer',
+      }
+    );
     expect(workbook.SheetNames).toEqual(['Report']);
     const rows = XLSX.utils.sheet_to_json(workbook.Sheets.Report, {
       header: 1,
     }) as unknown[][];
-    expect(rows.some((row) => row[0] === 'Activity Status by Phase')).toBe(true);
+    expect(rows.some((row) => row[0] === 'Activity Status by Phase')).toBe(
+      true
+    );
     expect(rows.some((row) => row[0] === 'Activity Status by Category')).toBe(
-      true,
+      true
     );
 
     // Charts are PDF-only: the workbook must be byte-identical without them.
     const withoutCharts = buildExcel(
       'Activity Overview',
       'Flood 2026',
-      tables.map(({ charts, ...table }) => table),
+      tables.map(({ charts, ...table }) => table)
     );
-    expect(buildExcel('Activity Overview', 'Flood 2026', tables).equals(withoutCharts)).toBe(
-      true,
-    );
+    expect(
+      buildExcel('Activity Overview', 'Flood 2026', tables).equals(
+        withoutCharts
+      )
+    ).toBe(true);
 
     expect(
-      Buffer.isBuffer(await buildPdf('Activity Overview', 'Flood 2026', tables)),
+      Buffer.isBuffer(await buildPdf('Activity Overview', 'Flood 2026', tables))
     ).toBe(true);
   });
 
@@ -263,12 +302,12 @@ describe('buildReportTables', () => {
     const tables = buildReportTables(definition('flood26Demographics'), stats);
 
     // The KPI stat is a card row in the UI, so it stays chart-less.
-    expect(tables[0].charts?.map((chart) => `${chart.title} (${chart.kind})`)).toEqual(
-      [
-        'Population by age and gender (donutGrid)',
-        'Household leadership (donut)',
-      ],
-    );
+    expect(
+      tables[0].charts?.map((chart) => `${chart.title} (${chart.kind})`)
+    ).toEqual([
+      'Population by age and gender (donutGrid)',
+      'Household leadership (donut)',
+    ]);
     expect(tables[0].charts?.[1].series[0].values).toEqual([6, 4]);
   });
 
@@ -296,7 +335,10 @@ describe('buildReportTables', () => {
 
     const tables = buildReportTables(definition('heatwave-survey-data'), stats);
 
-    expect(tables[0].charts?.map((chart) => chart.kind)).toEqual(['donut', 'donut']);
+    expect(tables[0].charts?.map((chart) => chart.kind)).toEqual([
+      'donut',
+      'donut',
+    ]);
     expect(tables[0].charts?.[0]).toMatchObject({
       title: 'Cooling Appliances at Home',
       categories: ['Yes', 'No'],
@@ -308,7 +350,7 @@ describe('buildReportTables', () => {
     const tables = buildReportTables(
       definition('communication-outreach'),
       emptyStats(),
-      { projectId: 'abc' },
+      { projectId: 'abc' }
     );
 
     expect(tables[0].columns).toEqual(['Metric', 'Value']);
@@ -325,14 +367,19 @@ describe('report file builders', () => {
   const tables = [
     {
       title: 'Activities Status',
-      columns: ['Phase', 'Total Activities', 'Completed Activities', 'Completion %'],
+      columns: [
+        'Phase',
+        'Total Activities',
+        'Completed Activities',
+        'Completion %',
+      ],
       rows: [['Preparedness', 10, 4, 40]],
     },
   ];
 
   it('formats the generated timestamp in long form', () => {
     expect(formatGeneratedAt(new Date('2026-11-05T08:37:34Z'))).toMatch(
-      /^November 5, 2026 at \d{1,2}:\d{2}:\d{2} [AP]M$/,
+      /^November 5, 2026 at \d{1,2}:\d{2}:\d{2} [AP]M$/
     );
   });
 
@@ -356,7 +403,7 @@ describe('report file builders', () => {
     expect(rows.some((row) => row[0] === 'Activities Status')).toBe(true);
     expect(rows.some((row) => row[0] === 'Summary')).toBe(true);
     expect(rows.some((row) => row[0] === 'Metric' && row[1] === 'Value')).toBe(
-      true,
+      true
     );
   });
 
@@ -408,5 +455,153 @@ describe('report file builders', () => {
     expect(Buffer.isBuffer(drawn)).toBe(true);
     // Every chart adds ink; a broken renderer would draw nothing at all.
     expect(drawn.length).toBeGreaterThan(plain.length);
+  });
+});
+
+describe('localized and multi-report exports', () => {
+  const stats: DashboardStats = {
+    ...emptyStats(),
+    benefStats: [
+      {
+        name: 'TOTAL_RESPONDENTS',
+        data: { count: 12 },
+      },
+      {
+        name: 'BENEFICIARY_GENDER',
+        data: {
+          buckets: [
+            { id: 'MALE', count: 6 },
+            { id: 'FEMALE', count: 4 },
+          ],
+        },
+      },
+    ],
+  };
+
+  it('translates table headings, rows and chart labels for Nepali', () => {
+    const tables = buildReportTables(
+      definition('beneficiary-demographics'),
+      stats
+    );
+    const nepali = localizeTables(tables, 'ne', neTranslations);
+
+    expect(nepali[0].title).toBe('सिंहावलोकन');
+    expect(nepali[0].columns).toEqual(['संकेतक', 'संख्या']);
+    expect(nepali[0].rows[0][0]).toBe('कुल उत्तरदाताहरू');
+    // Counts follow the locale too, not just the labels around them.
+    expect(nepali[0].rows[0][1]).toBe('१२');
+    expect(nepali[1].title).toBe('लैङ्गिक वितरण');
+    expect(nepali[1].rows.map((row) => row[0])).toEqual(['पुरुष', 'महिला']);
+    expect(nepali[1].charts?.[0].series[0].name).toBe('संख्या');
+    expect(tables[1].rows[0][0]).toBe('Male');
+  });
+
+  it('translates DB-sourced values that never appear in backend source code', () => {
+    // These come from survey buckets in the database, so a map built only from
+    // backend string literals would miss them. The UI en/ne messages cover them.
+    const sources = [
+      'Community',
+      'FM Radio',
+      'Mobile Phone SMS',
+      'Newspaper',
+      "People's Representatives",
+      'Relatives',
+      'Social Media',
+    ];
+    const localized = localizeTables(
+      [{ columns: ['Response'], rows: sources.map((value) => [value]) }],
+      'ne',
+      neTranslations
+    );
+
+    expect(localized[0].rows.map((row) => row[0])).toEqual([
+      'समुदाय',
+      'एफ.एम. रेडियो',
+      'मोबाइल फोन एसएमएस',
+      'पत्रिका',
+      'जनप्रतिनिधि',
+      'नातेदार',
+      'सामाजिक सञ्जाल',
+    ]);
+  });
+
+  it('has no backend dictionary: untranslated text is passed through', () => {
+    expect(reportText('Community', 'ne')).toBe('Community');
+    expect(normalizeTranslations({ Community: 'समुदाय', Broken: 5 })).toEqual({
+      Community: 'समुदाय',
+    });
+  });
+
+  it('formats timestamps, page numbers and chart values with Devanagari digits for Nepali', () => {
+    expect(formatGeneratedAt(new Date('2026-11-05T08:37:34Z'), 'ne')).toMatch(
+      /[०१२३४५६७८९]/
+    );
+    expect(reportPageLabel(2, 5, 'ne')).toBe('पृष्ठ २ / ५');
+    expect(reportPageLabel(2, 5, 'en')).toBe('Page 2 of 5');
+
+    // e.g. "सम्पन्न भयो १ (२५%)" in a donut legend — the label is translated
+    // by reportText and the digits by reportNumber before they are joined.
+    expect(reportText('Completed', 'ne', neTranslations)).toBe('सम्पन्न भयो');
+    expect(reportText('Remaining', 'ne', neTranslations)).toBe('बाँकी');
+    expect(localizeDigits('Completed 1 (25%)')).toBe('Completed १ (२५%)');
+    expect(reportNumber(25, 'ne')).toBe('२५');
+    expect(reportNumber(25, 'en')).toBe('25');
+  });
+
+  it('writes all selected reports into one workbook with section headings', () => {
+    const section = (title: string) => ({
+      title,
+      tables: [
+        {
+          columns: ['Metric', 'Value'],
+          rows: [['Households', 120]],
+        },
+      ],
+    });
+    const buffer = buildExcelDocument(
+      {
+        title: 'Dashboard Reports',
+        projectName: 'Flood 2026',
+        sections: [section('Project Overview'), section('Activity Overview')],
+      },
+      'en'
+    );
+    const rows = XLSX.utils.sheet_to_json(
+      XLSX.read(buffer, { type: 'buffer' }).Sheets.Report,
+      { header: 1 }
+    ) as unknown[][];
+
+    expect(rows.some((row) => row[0] === 'Project Overview')).toBe(true);
+    expect(rows.some((row) => row[0] === 'Activity Overview')).toBe(true);
+  });
+
+  it('generates a DOCX file with the Word MIME type', async () => {
+    const docxTables = [
+      {
+        title: 'Summary',
+        columns: ['Metric', 'Value'],
+        rows: [['Households', 120]],
+      },
+    ];
+    const buffer = await buildDocx(
+      'Project Overview',
+      'Flood 2026',
+      docxTables,
+      'ne',
+      neTranslations
+    );
+
+    // DOCX is a ZIP container; PK is its magic number.
+    expect(Buffer.isBuffer(buffer)).toBe(true);
+    expect(buffer.subarray(0, 2).toString()).toBe('PK');
+    expect(
+      toReportFile(buffer, ' ड्यासबोर्ड रिपोर्टहरू', 'docx', 'overview')
+        .mimeType
+    ).toBe(
+      'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+    );
+    expect(
+      toReportFile(buffer, 'ड्यासबोर्ड', 'docx', 'overview').filename
+    ).toMatch(/^overview-\d{4}-\d{2}-\d{2}\.docx$/);
   });
 });

@@ -1,15 +1,53 @@
-// Pure builders: dashboard stats -> readable rows -> Excel/PDF buffers.
+// Pure builders: dashboard stats -> readable rows -> Excel/PDF/DOCX buffers.
 // No NestJS or database dependencies here so the output logic stays testable.
 
+import * as fs from 'fs';
+import * as path from 'path';
 import * as XLSX from 'xlsx-js-style';
+import {
+  AlignmentType,
+  Document,
+  HeadingLevel,
+  Packer,
+  Paragraph,
+  Table,
+  TableCell,
+  TableRow,
+  TextRun,
+  WidthType,
+} from 'docx';
 import {
   ReportChartKind,
   ReportDefinition,
+  ReportFormat,
   STAT_LABELS,
 } from './report.config';
+import {
+  createReportFormatter,
+  ReportLocale,
+  ReportTranslations,
+} from './report-labels';
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const PDFDocument = require('pdfkit') as typeof import('pdfkit');
+
+/** Mukta covers Latin + Devanagari; pdfkit's Helvetica renders Nepali as garbage. */
+let resolvedFontPaths: { regular: string; bold: string } | null | undefined;
+const resolveFontPaths = (): { regular: string; bold: string } | null => {
+  if (resolvedFontPaths !== undefined) return resolvedFontPaths;
+  const candidates = (file: string) => [
+    path.join(__dirname, 'assets', 'fonts', file),
+    path.join(__dirname, '..', 'assets', 'fonts', file),
+    path.join(process.cwd(), 'dist', 'apps', 'aa', 'assets', 'fonts', file),
+    path.join(process.cwd(), 'apps', 'aa', 'src', 'assets', 'fonts', file),
+  ];
+  const pick = (file: string): string | null =>
+    candidates(file).find((candidate) => fs.existsSync(candidate)) ?? null;
+  const regular = pick('Mukta-Regular.ttf');
+  const bold = pick('Mukta-Bold.ttf');
+  resolvedFontPaths = regular && bold ? { regular, bold } : null;
+  return resolvedFontPaths;
+};
 
 export type ReportRow = {
   section: string;
@@ -42,6 +80,21 @@ export type ReportTable = {
   columns: string[];
   rows: ReportCell[][];
   charts?: ReportChart[];
+};
+
+/** One selected dashboard report's contribution to a combined file. */
+export type ReportSection = {
+  title?: string;
+  tables: ReportTable[];
+};
+
+/** Everything a file builder needs, for one report or many selected reports. */
+export type ReportDocument = {
+  title: string;
+  projectName: string;
+  sections: ReportSection[];
+  /** Translations supplied by the UI, keyed by the English source text. */
+  translations?: ReportTranslations;
 };
 
 export type BucketOptions = {
@@ -499,9 +552,88 @@ export const buildReportRows = (
   return rows;
 };
 
+/** Fixed labels written by the file builders themselves, not by the tables. */
+export const REPORT_FILE_LABELS = [
+  'Dashboard Reports',
+  'Project',
+  'Generated',
+  'Result',
+  'Continued',
+  'Other',
+  'Total',
+  'Answered',
+  'No data available for this report.',
+  'No data available for this table.',
+];
+
+/**
+ * Strings a table may render, sent to the UI so it can reply with only the
+ * translations this export needs (including values that came from the DB).
+ */
+export const collectReportLabels = (tables: ReportTable[]): string[] => {
+  const labels = new Set<string>();
+  const add = (value: unknown): void => {
+    if (typeof value === 'string' && value.trim()) labels.add(value.trim());
+  };
+
+  tables.forEach((table) => {
+    add(table.title);
+    table.columns.forEach(add);
+    table.rows.forEach((row) => row.forEach(add));
+    (table.charts ?? []).forEach((chart) => {
+      add(chart.title);
+      chart.categories.forEach(add);
+      chart.series.forEach((series) => add(series.name));
+    });
+  });
+
+  return [...labels];
+};
+
+/**
+ * Translate every user-visible value produced by the table shapers. The
+ * shapers stay locale-agnostic; the export step owns the file's language.
+ * Numeric cells become locale-formatted strings so PDF, DOCX and XLSX all
+ * show the same Devanagari digits for a Nepali report.
+ */
+export const localizeTables = (
+  tables: ReportTable[],
+  locale: ReportLocale,
+  translations: ReportTranslations = {}
+): ReportTable[] => {
+  const fmt = createReportFormatter(translations);
+  return tables.map((table) => ({
+    title:
+      table.title === undefined ? undefined : fmt.text(table.title, locale),
+    columns: table.columns.map((column) => fmt.text(column, locale)),
+    rows: table.rows.map((row) =>
+      row.map((cell) =>
+        typeof cell === 'number'
+          ? fmt.number(cell, locale)
+          : fmt.text(cell, locale)
+      )
+    ),
+    charts: table.charts?.map((chart) => ({
+      ...chart,
+      title:
+        chart.title === undefined ? undefined : fmt.text(chart.title, locale),
+      categories: chart.categories.map((category) =>
+        fmt.text(category, locale)
+      ),
+      series: chart.series.map((series) => ({
+        ...series,
+        name: fmt.text(series.name, locale),
+      })),
+    })),
+  }));
+};
+
 /** e.g. "November 5, 2026 at 2:07:34 PM" in the server's local timezone. */
-export const formatGeneratedAt = (date = new Date()): string =>
-  new Intl.DateTimeFormat('en-US', {
+export const formatGeneratedAt = (
+  date = new Date(),
+  locale: ReportLocale = 'en'
+): string =>
+  new Intl.DateTimeFormat(locale === 'ne' ? 'ne-NP' : 'en-US', {
     month: 'long',
     day: 'numeric',
     year: 'numeric',
@@ -517,18 +649,25 @@ const safeFilename = (value: string) =>
     .replace(/^-|-$/g, '')
     .toLowerCase();
 
+const REPORT_MIME_TYPES: Record<ReportFormat, string> = {
+  xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  pdf: 'application/pdf',
+  docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+};
+
 export const toReportFile = (
   buffer: Buffer,
   title: string,
-  extension: 'xlsx' | 'pdf'
+  extension: ReportFormat,
+  /** English fallback when a localized title has no Latin characters. */
+  filenameBase?: string
 ): ReportFile => ({
-  filename: `${safeFilename(title)}-${new Date()
-    .toISOString()
-    .slice(0, 10)}.${extension}`,
-  mimeType:
-    extension === 'xlsx'
-      ? 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
-      : 'application/pdf',
+  filename: `${
+    safeFilename(title) ||
+    safeFilename(filenameBase ?? '') ||
+    'dashboard-report'
+  }-${new Date().toISOString().slice(0, 10)}.${extension}`,
+  mimeType: REPORT_MIME_TYPES[extension],
   base64: buffer.toString('base64'),
 });
 
@@ -541,35 +680,53 @@ const excelColumnWidth = (tables: ReportTable[], column: number): number => {
   return Math.min(60, Math.max(12, longest + 2));
 };
 
-export const buildExcel = (
-  title: string,
-  projectName: string,
-  inputTables: ReportTable[]
+/** Write one report (or many, in section order) into a single worksheet. */
+export const buildExcelDocument = (
+  document: ReportDocument,
+  locale: ReportLocale = 'en'
 ): Buffer => {
-  const tables = inputTables.length
-    ? inputTables
-    : [{ columns: ['Result'], rows: [['No data available for this report.']] }];
-  const maxColumns = Math.max(...tables.map((table) => table.columns.length));
+  const fmt = createReportFormatter(document.translations);
+  const tables = document.sections.flatMap((section) => section.tables);
+  const rendered = tables.length
+    ? tables
+    : [
+        {
+          columns: [fmt.text('Result', locale)],
+          rows: [[fmt.text('No data available for this report.', locale)]],
+        },
+      ];
+  const maxColumns = Math.max(
+    ...document.sections.flatMap((section) =>
+      section.tables.map((table) => table.columns.length)
+    ),
+    1
+  );
 
   // One worksheet with clearly separated blocks: some spreadsheet viewers
   // only open the first sheet, so multi-sheet workbooks hid every table but
   // the first one for those users.
   const data: any[][] = [
-    [title],
-    ['Project', projectName || '-'],
-    ['Generated', formatGeneratedAt()],
+    [fmt.text(document.title, locale)],
+    [fmt.text('Project', locale), document.projectName || '-'],
+    [fmt.text('Generated', locale), formatGeneratedAt(undefined, locale)],
     [],
   ];
   const headerRows: Array<{ row: number; columns: number }> = [];
 
-  tables.forEach((table) => {
-    if (table.title) data.push([table.title]);
-    headerRows.push({ row: data.length, columns: table.columns.length });
-    data.push(table.columns);
-    table.rows.forEach((row) =>
-      data.push(table.columns.map((_, column) => row[column] ?? ''))
-    );
-    data.push([]);
+  document.sections.forEach((section) => {
+    if (section.title) {
+      headerRows.push({ row: data.length, columns: 1 });
+      data.push([fmt.text(section.title, locale)]);
+    }
+    section.tables.forEach((table) => {
+      if (table.title) data.push([table.title]);
+      headerRows.push({ row: data.length, columns: table.columns.length });
+      data.push(table.columns);
+      table.rows.forEach((row) =>
+        data.push(table.columns.map((_, column) => row[column] ?? ''))
+      );
+      data.push([]);
+    });
   });
 
   const sheet = XLSX.utils.aoa_to_sheet(data);
@@ -580,7 +737,7 @@ export const buildExcel = (
     }
   });
   sheet['!cols'] = Array.from({ length: maxColumns }, (_, column) => ({
-    wch: excelColumnWidth(tables, column),
+    wch: excelColumnWidth(rendered, column),
   }));
   sheet['!merges'] = [
     {
@@ -595,18 +752,160 @@ export const buildExcel = (
   return XLSX.write(workbook, { type: 'buffer', bookType: 'xlsx' }) as Buffer;
 };
 
-export const buildPdf = (
+/** Single-report convenience wrapper; translations stay optional. */
+export const buildExcel = (
   title: string,
   projectName: string,
-  inputTables: ReportTable[]
+  tables: ReportTable[],
+  locale: ReportLocale = 'en',
+  translations: ReportTranslations = {}
+): Buffer =>
+  buildExcelDocument(
+    { title, projectName, sections: [{ tables }], translations },
+    locale
+  );
+
+const DOCX_FONT = 'Mukta';
+
+const docxRun = (
+  value: ReportCell,
+  options: { bold?: boolean; size?: number; color?: string } = {}
+): TextRun =>
+  new TextRun({
+    text: String(value ?? ''),
+    font: DOCX_FONT,
+    ...options,
+  });
+
+const docxParagraph = (value: ReportCell): Paragraph =>
+  new Paragraph({ children: [docxRun(value)] });
+
+/** DOCX mirrors the XLSX layout: headings and tables, no charts. */
+export const buildDocxDocument = async (
+  document: ReportDocument,
+  locale: ReportLocale = 'en'
+): Promise<Buffer> => {
+  const fmt = createReportFormatter(document.translations);
+  const children: Array<Paragraph | Table> = [
+    new Paragraph({
+      text: fmt.text(document.title, locale),
+      heading: HeadingLevel.TITLE,
+    }),
+    docxParagraph(
+      `${fmt.text('Project', locale)}: ${document.projectName || '-'}`
+    ),
+    docxParagraph(
+      `${fmt.text('Generated', locale)}: ${formatGeneratedAt(
+        undefined,
+        locale
+      )}`
+    ),
+  ];
+
+  document.sections.forEach((section) => {
+    if (section.title) {
+      children.push(
+        new Paragraph({
+          text: fmt.text(section.title, locale),
+          heading: HeadingLevel.HEADING_1,
+        })
+      );
+    }
+    section.tables.forEach((table) => {
+      if (table.title) {
+        children.push(
+          new Paragraph({
+            text: table.title,
+            heading: HeadingLevel.HEADING_2,
+          })
+        );
+      }
+      const grid = [
+        table.columns.map((column) => column),
+        ...table.rows.map((row) =>
+          table.columns.map((_, column) => row[column] ?? '')
+        ),
+      ];
+      children.push(
+        new Table({
+          width: { size: 100, type: WidthType.PERCENTAGE },
+          rows: grid.map(
+            (cells, index) =>
+              new TableRow({
+                tableHeader: index === 0,
+                children: cells.map(
+                  (cell) =>
+                    new TableCell({
+                      children: [
+                        new Paragraph({
+                          alignment:
+                            typeof cell === 'number'
+                              ? AlignmentType.RIGHT
+                              : AlignmentType.LEFT,
+                          children: [docxRun(cell, { bold: index === 0 })],
+                        }),
+                      ],
+                    })
+                ),
+              })
+          ),
+        })
+      );
+      children.push(docxParagraph(''));
+    });
+  });
+
+  const doc = new Document({
+    styles: {
+      default: {
+        document: { run: { font: DOCX_FONT, size: 20 } },
+      },
+    },
+    sections: [{ children }],
+  });
+  return Packer.toBuffer(doc);
+};
+
+/** Single-report convenience wrapper for the DOCX format. */
+export const buildDocx = (
+  title: string,
+  projectName: string,
+  tables: ReportTable[],
+  locale: ReportLocale = 'en',
+  translations: ReportTranslations = {}
 ): Promise<Buffer> =>
-  new Promise((resolve, reject) => {
+  buildDocxDocument(
+    { title, projectName, sections: [{ tables }], translations },
+    locale
+  );
+
+export const buildPdfDocument = (
+  document: ReportDocument,
+  locale: ReportLocale = 'en'
+): Promise<Buffer> => {
+  const fmt = createReportFormatter(document.translations);
+  return new Promise((resolve, reject) => {
+    const title = fmt.text(document.title, locale);
     const doc = new PDFDocument({
       size: 'A4',
       margin: 40,
       bufferPages: true,
       info: { Title: title },
     });
+
+    let regularFont = 'Helvetica';
+    let boldFont = 'Helvetica-Bold';
+    const fonts = locale === 'ne' ? resolveFontPaths() : null;
+    if (fonts) {
+      try {
+        doc.registerFont('Report', fonts.regular);
+        doc.registerFont('Report-Bold', fonts.bold);
+        regularFont = 'Report';
+        boldFont = 'Report-Bold';
+      } catch {
+        // Keep Helvetica if the font files cannot be registered.
+      }
+    }
 
     const chunks: Buffer[] = [];
     doc.on('data', (chunk: Buffer) => chunks.push(chunk));
@@ -619,12 +918,19 @@ export const buildPdf = (
     const rowPadding = 7;
     const tableGap = 24;
 
-    const tables = inputTables.length
-      ? inputTables
+    const tables = document.sections.flatMap((section) => section.tables);
+    const sections: ReportSection[] = tables.length
+      ? document.sections
       : [
           {
-            columns: ['Result'],
-            rows: [['No data available for this report.']],
+            tables: [
+              {
+                columns: [fmt.text('Result', locale)],
+                rows: [
+                  [fmt.text('No data available for this report.', locale)],
+                ],
+              },
+            ],
           },
         ];
 
@@ -649,7 +955,7 @@ export const buildPdf = (
       if (!table.title) return y;
       doc
         .fillColor('#111827')
-        .font('Helvetica-Bold')
+        .font(boldFont)
         .fontSize(10)
         .text(table.title, margin, y, { width: pageWidth });
       return y + 16;
@@ -661,7 +967,7 @@ export const buildPdf = (
       widths: number[]
     ): number => {
       doc.rect(margin, y, pageWidth, headerHeight).fill('#E9EEF5');
-      doc.fillColor('#1F2937').font('Helvetica-Bold').fontSize(8.5);
+      doc.fillColor('#1F2937').font(boldFont).fontSize(8.5);
       let x = margin + 5;
       table.columns.forEach((label, column) => {
         doc.text(String(label), x, y + 6, {
@@ -678,7 +984,12 @@ export const buildPdf = (
 
     const chartColor = (label: string, index: number): string =>
       CHART_COLORS_BY_LABEL[
-        String(label ?? '')
+        fmt
+          .canonical(
+            String(label ?? ''),
+            locale,
+            Object.keys(CHART_COLORS_BY_LABEL)
+          )
           .trim()
           .toLowerCase()
       ] ?? CHART_PALETTE[index % CHART_PALETTE.length];
@@ -707,7 +1018,7 @@ export const buildPdf = (
       return [
         ...slices.filter((slice) => !tiny.includes(slice)),
         {
-          label: 'Other',
+          label: fmt.text('Other', locale),
           value: tiny.reduce((sum, slice) => sum + slice.value, 0),
           color: '#9CA3AF',
         },
@@ -758,14 +1069,17 @@ export const buildPdf = (
       let legendY = y + 4;
       const legendX = margin + radius * 2 + 22;
       const legendWidth = pageWidth - (legendX - margin) - 14;
-      doc.font('Helvetica').fontSize(8);
+      doc.font(regularFont).fontSize(8);
       slices.forEach((slice) => {
         const share = total > 0 ? Math.round((slice.value / total) * 100) : 0;
         doc.rect(legendX, legendY + 2, 8, 8).fill(slice.color);
         doc
           .fillColor('#374151')
           .text(
-            `${slice.label}  ${slice.value} (${share}%)`,
+            `${slice.label}  ${fmt.number(slice.value, locale)} (${fmt.number(
+              share,
+              locale
+            )}%)`,
             legendX + 12,
             legendY,
             { width: legendWidth, height: 11, ellipsis: true }
@@ -798,11 +1112,16 @@ export const buildPdf = (
         if (!heading) return;
         doc
           .fillColor('#111827')
-          .font('Helvetica-Bold')
+          .font(boldFont)
           .fontSize(10)
-          .text(continued ? `${heading} (continued)` : heading, margin, y, {
-            width: pageWidth,
-          });
+          .text(
+            continued
+              ? `${heading} (${fmt.text('Continued', locale)})`
+              : heading,
+            margin,
+            y,
+            { width: pageWidth }
+          );
         y += 16;
       };
 
@@ -826,7 +1145,7 @@ export const buildPdf = (
 
           doc
             .fillColor('#1F2937')
-            .font('Helvetica-Bold')
+            .font(boldFont)
             .fontSize(8.5)
             .text(String(category), cellX, cursor, {
               width: cellWidth,
@@ -849,7 +1168,7 @@ export const buildPdf = (
           const legendX = centerX + radius + 12;
           const legendWidth = cellWidth - (legendX - cellX) - 4;
           let legendY = cursor + 16;
-          doc.font('Helvetica').fontSize(7.5);
+          doc.font(regularFont).fontSize(7.5);
           slices.forEach((slice) => {
             const share =
               total > 0 ? Math.round((slice.value / total) * 100) : 0;
@@ -857,7 +1176,10 @@ export const buildPdf = (
             doc
               .fillColor('#374151')
               .text(
-                `${slice.label}  ${slice.value} (${share}%)`,
+                `${slice.label}  ${fmt.number(
+                  slice.value,
+                  locale
+                )} (${fmt.number(share, locale)}%)`,
                 legendX + 11,
                 legendY,
                 { width: legendWidth - 11, height: 10, ellipsis: true }
@@ -904,7 +1226,7 @@ export const buildPdf = (
         if (heading) {
           doc
             .fillColor('#111827')
-            .font('Helvetica-Bold')
+            .font(boldFont)
             .fontSize(10)
             .text(heading, margin, y, { width: pageWidth });
           y += 16;
@@ -927,15 +1249,26 @@ export const buildPdf = (
     const drawTitle = () => {
       doc
         .fillColor('#111827')
-        .font('Helvetica-Bold')
+        .font(boldFont)
         .fontSize(16)
         .text(title, margin, margin, { width: pageWidth });
       doc
         .fillColor('#4B5563')
-        .font('Helvetica')
+        .font(regularFont)
         .fontSize(9)
-        .text(`Project: ${projectName || '-'}`, margin, margin + 24)
-        .text(`Generated: ${formatGeneratedAt()}`, margin, margin + 37);
+        .text(
+          `${fmt.text('Project', locale)}: ${document.projectName || '-'}`,
+          margin,
+          margin + 24
+        )
+        .text(
+          `${fmt.text('Generated', locale)}: ${formatGeneratedAt(
+            undefined,
+            locale
+          )}`,
+          margin,
+          margin + 37
+        );
     };
 
     const drawTable = (startY: number, table: ReportTable): number => {
@@ -956,13 +1289,17 @@ export const buildPdf = (
       y = drawHeader(y, table, widths);
 
       if (!table.rows.length) {
-        doc.fillColor('#6B7280').font('Helvetica').fontSize(9);
-        doc.text('No data available for this table.', margin, y + 10);
+        doc.fillColor('#6B7280').font(regularFont).fontSize(9);
+        doc.text(
+          fmt.text('No data available for this table.', locale),
+          margin,
+          y + 10
+        );
         return y + 30;
       }
 
       table.rows.forEach((row, index) => {
-        doc.font('Helvetica').fontSize(8);
+        doc.font(regularFont).fontSize(8);
         const heights = widths.map((width, column) =>
           doc.heightOfString(String(row[column] ?? ''), {
             width: width - 10,
@@ -974,14 +1311,14 @@ export const buildPdf = (
           doc.addPage();
           y = drawTableTitle(margin, table);
           y = drawHeader(y, table, widths);
-          doc.fillColor('#1F2937').font('Helvetica').fontSize(8);
+          doc.fillColor('#1F2937').font(regularFont).fontSize(8);
         }
 
         if (index % 2 === 1) {
           doc.rect(margin, y, pageWidth, height).fill('#F7F9FC');
         }
 
-        doc.fillColor('#1F2937').font('Helvetica').fontSize(8);
+        doc.fillColor('#1F2937').font(regularFont).fontSize(8);
         let x = margin + 5;
         widths.forEach((width, column) => {
           doc.text(String(row[column] ?? ''), x, y + rowPadding / 2, {
@@ -998,16 +1335,32 @@ export const buildPdf = (
     try {
       drawTitle();
       let y = margin + 62;
-      tables.forEach((table) => {
-        y = drawTable(y, table);
+      sections.forEach((section) => {
+        if (section.title) {
+          if (y > doc.page.height - margin - 40) {
+            doc.addPage();
+            y = margin;
+          }
+          doc
+            .fillColor('#111827')
+            .font(boldFont)
+            .fontSize(12)
+            .text(fmt.text(section.title, locale), margin, y, {
+              width: pageWidth,
+            });
+          y += 22;
+        }
+        section.tables.forEach((table) => {
+          y = drawTable(y, table);
+        });
       });
 
       const range = doc.bufferedPageRange();
       for (let page = 0; page < range.count; page++) {
         doc.switchToPage(page);
-        doc.fillColor('#9CA3AF').font('Helvetica').fontSize(7);
+        doc.fillColor('#9CA3AF').font(regularFont).fontSize(7);
         doc.text(
-          `Page ${page + 1} of ${range.count}`,
+          fmt.page(page + 1, range.count, locale),
           margin,
           doc.page.height - margin - 12,
           { width: pageWidth, align: 'right' }
@@ -1019,3 +1372,17 @@ export const buildPdf = (
       reject(error);
     }
   });
+};
+
+/** Single-report convenience wrapper; translations stay optional. */
+export const buildPdf = (
+  title: string,
+  projectName: string,
+  tables: ReportTable[],
+  locale: ReportLocale = 'en',
+  translations: ReportTranslations = {}
+): Promise<Buffer> =>
+  buildPdfDocument(
+    { title, projectName, sections: [{ tables }], translations },
+    locale
+  );
