@@ -53,6 +53,14 @@ export class ChainController {
   }
 
   @MessagePattern({
+    cmd: 'aa.jobs.chain.addInkindEvidence',
+    uuid: process.env.PROJECT_ID,
+  })
+  addInkindEvidence(data: AddCvaEvidenceDto) {
+    return this.chainService.addInkindEvidence(data);
+  }
+
+  @MessagePattern({
     cmd: 'aa.jobs.chain.getWalletBalance',
     uuid: process.env.PROJECT_ID,
   })

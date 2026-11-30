@@ -33,6 +33,10 @@ export class ChainService {
     return this.chainQueueService.addCvaEvidence(data);
   }
 
+  addInkindEvidence(data: AddCvaEvidenceDto) {
+    return this.chainQueueService.addInkindEvidence(data);
+  }
+
   getWalletBalance(data: { address: string }) {
     return this.chainQueueService.getWalletBalance(data);
   }
