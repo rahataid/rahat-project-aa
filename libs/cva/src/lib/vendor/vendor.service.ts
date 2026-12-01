@@ -56,10 +56,20 @@ export class CvaVendorService {
       location: dto?.vendor?.['location'] || '',
       extras: dto?.vendor?.['extras'] || {},
     }));
-
     let result: { count: number };
     try {
       result = await this.rsprisma.vendor.createMany({ data });
+      this.eventEmitter.emit(CVA_EVENTS.VENDOR.CREATED, {
+        walletAddresses: dtos.map((dto) => dto.walletAddress),
+      });
+      const createdVendors = await this.rsprisma.vendor.findMany({
+        where: {
+          walletAddress: {
+            in: dtos.map((dto) => dto.walletAddress),
+          },
+        },
+      });
+      return createdVendors;
     } catch (error) {
       const errorMessage =
         error instanceof Error ? error.message : String(error);
@@ -74,12 +84,6 @@ export class CvaVendorService {
         params: { count: dtos.length },
       });
     }
-
-    this.eventEmitter.emit(CVA_EVENTS.VENDOR.CREATED, {
-      walletAddresses: dtos.map((dto) => dto.walletAddress),
-    });
-
-    return result;
   }
 
   async listWithProjectData(query: PaginationBaseDto) {
