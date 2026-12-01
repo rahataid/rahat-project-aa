@@ -1632,6 +1632,7 @@ export class StellarChainService implements IChainService, OnModuleInit {
       inkindId: inkinds,
       vendorAddress,
       amount,
+      evidence,
     } = data;
 
     if (!amount || amount <= 0) {
@@ -1660,7 +1661,8 @@ export class StellarChainService implements IChainService, OnModuleInit {
       await this.inkindService.updateRedeemInkindTxHash(
         inkinds,
         result.hash,
-        beneficiaryAddress
+        beneficiaryAddress,
+        evidence
       );
 
       this.logger.log(

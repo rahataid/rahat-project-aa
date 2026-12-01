@@ -151,6 +151,8 @@ export interface RedeemInkindDto {
   vendorAddress: string;
   /** Total quantity redeemed across inkindId — used by chains that move real value (e.g. Stellar). */
   amount?: number;
+  /** Redemption evidence, written to each redemption's info.mediaUrl once the tx confirms. */
+  evidence?: { mediaUrl?: string | MediaItem[]; fileName?: string };
 }
 
 export interface RedeemInkindTokenForCashDto {

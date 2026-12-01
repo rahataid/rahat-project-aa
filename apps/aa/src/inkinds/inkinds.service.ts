@@ -57,6 +57,7 @@ import {
   GetVendorInkindRedemptionDto,
   UpdateVendorInkindRedeemStatusDto,
 } from './dto/vendorInkindRedem.dto';
+import { MediaItem, toMediaItems } from '../utils/evidence';
 
 const paginate: PaginatorTypes.PaginateFunction = paginator({ perPage: 10 });
 const DEFAULT_BULK_BATCH_SIZE = parseInt(
@@ -661,7 +662,10 @@ export class InkindsService {
     });
 
     if (!group) {
-      throw new RpcException({ message: `Group not found.`, code: 'GROUP_NOT_FOUND' });
+      throw new RpcException({
+        message: `Group not found.`,
+        code: 'GROUP_NOT_FOUND',
+      });
     }
 
     const numberOfGroupBeneficiaries = group.beneficiaries.length;
@@ -680,7 +684,10 @@ export class InkindsService {
       throw new RpcException({
         message: `Not enough stock available. Requested: ${totalNeedInkindQuantity}, Available: ${availableStock}`,
         code: 'INSUFFICIENT_INKIND_STOCK',
-        params: { requested: totalNeedInkindQuantity, available: availableStock },
+        params: {
+          requested: totalNeedInkindQuantity,
+          available: availableStock,
+        },
       });
     }
     try {
@@ -1022,10 +1029,10 @@ export class InkindsService {
 
     if (!vendor) {
       throw new RpcException({
-          message: `Vendor with UUID ${vendorId} not found`,
-          code: 'VENDOR_TOKEN_REDEMPTION_VENDOR_NOT_FOUND',
-          params: { uuid: vendorId },
-        });
+        message: `Vendor with UUID ${vendorId} not found`,
+        code: 'VENDOR_TOKEN_REDEMPTION_VENDOR_NOT_FOUND',
+        params: { uuid: vendorId },
+      });
     }
 
     const where: Prisma.BeneficiaryInkindRedemptionWhereInput = {
@@ -1569,7 +1576,10 @@ export class InkindsService {
     return { success: true, message: 'OTP verified successfully' };
   }
 
-  private async validateVendorAndPayoutPhase(user: UserObject, skipVendorAndPhaseValidation?: boolean) {
+  private async validateVendorAndPayoutPhase(
+    user: UserObject,
+    skipVendorAndPhaseValidation?: boolean
+  ) {
     const vendor = await this.prisma.vendor.findFirst({
       where: {
         uuid: user?.uuid,
@@ -1641,8 +1651,15 @@ export class InkindsService {
       }>;
     }
   ) {
-    const { walletAddress, inkinds, user, redeemedAt, otpExemptionReason } =
-      payload;
+    const {
+      walletAddress,
+      inkinds,
+      user,
+      redeemedAt,
+      otpExemptionReason,
+      mediaUrl,
+      fileName,
+    } = payload;
 
     if (!walletAddress || !inkinds || inkinds.length === 0) {
       throw new RpcException({
@@ -1658,9 +1675,11 @@ export class InkindsService {
     this.logger.log(`otp exemption reasons comes as: `, options);
     try {
       let vendor;
-  
+
       if (options?.skipVendorAndPhaseValidation) {
-        vendor = options.vendor ?? (await this.validateVendorAndPayoutPhase(user, true));
+        vendor =
+          options.vendor ??
+          (await this.validateVendorAndPayoutPhase(user, true));
       } else {
         vendor = await this.validateVendorAndPayoutPhase(user);
       }
@@ -1691,9 +1710,9 @@ export class InkindsService {
 
       if (!beneficiary) {
         throw new RpcException({
-        message: 'Beneficiary not found',
-        code: 'BENEFICIARY_NOT_FOUND',
-      });
+          message: 'Beneficiary not found',
+          code: 'BENEFICIARY_NOT_FOUND',
+        });
       }
 
       // ===== STEP 2: Categorize inkinds by type =====
@@ -1810,6 +1829,7 @@ export class InkindsService {
           vendorAddress: user.wallet,
           inkindId: batchedInkinds,
           amount: totalAmount,
+          evidence: { mediaUrl, fileName },
         });
       } catch (error) {
         this.logger.error(
@@ -1839,7 +1859,8 @@ export class InkindsService {
   async updateRedeemInkindTxHash(
     inkindUuid: string[],
     txHash: string,
-    beneficiaryWallet: string
+    beneficiaryWallet: string,
+    evidence?: { mediaUrl?: string | MediaItem[]; fileName?: string }
   ) {
     try {
       this.logger.log(
@@ -1848,15 +1869,40 @@ export class InkindsService {
         )}`
       );
 
-      await this.prisma.beneficiaryInkindRedemption.updateMany({
-        where: {
-          beneficiaryWallet,
-          groupInkind: {
-            inkindId: { in: inkindUuid },
-          },
+      const where: Prisma.BeneficiaryInkindRedemptionWhereInput = {
+        beneficiaryWallet,
+        groupInkind: {
+          inkindId: { in: inkindUuid },
         },
-        data: { txHash, status: InkindTxStatus.COMPLETED },
-      });
+      };
+
+      const media = toMediaItems(evidence?.mediaUrl, evidence?.fileName);
+
+      if (!media.length) {
+        await this.prisma.beneficiaryInkindRedemption.updateMany({
+          where,
+          data: { txHash, status: InkindTxStatus.COMPLETED },
+        });
+      } else {
+        // Same as sendAssetToVendor: set info.mediaUrl on each redemption,
+        // keeping whatever else is already in that record's own info.
+        const redemptions =
+          await this.prisma.beneficiaryInkindRedemption.findMany({
+            where,
+            select: { uuid: true, info: true },
+          });
+        await this.prisma.$transaction(
+          redemptions.map((r) => {
+            const info = { ...((r.info as Record<string, any>) ?? {}) };
+            info.mediaUrl = media;
+            delete info.fileName;
+            return this.prisma.beneficiaryInkindRedemption.update({
+              where: { uuid: r.uuid },
+              data: { txHash, status: InkindTxStatus.COMPLETED, info },
+            });
+          })
+        );
+      }
 
       this.logger.log(
         `Successfully updated txHash for redemptions of beneficiary: ${beneficiaryWallet}`
@@ -1911,9 +1957,9 @@ export class InkindsService {
 
       if (!beneficiary) {
         throw new RpcException({
-        message: 'Beneficiary not found',
-        code: 'BENEFICIARY_NOT_FOUND',
-      });
+          message: 'Beneficiary not found',
+          code: 'BENEFICIARY_NOT_FOUND',
+        });
       }
 
       const [groupInkinds, redemptions, walkInInkinds] = await Promise.all([
@@ -2273,7 +2319,10 @@ export class InkindsService {
 
     try {
       // guard: vendor must be registered and payout phase must be open
-      const vendor = await this.validateVendorAndPayoutPhase(user, skipVendorAndPhaseValidation);
+      const vendor = await this.validateVendorAndPayoutPhase(
+        user,
+        skipVendorAndPhaseValidation
+      );
 
       // split payloads into fixed-size chunks
       const batches: BeneficiaryInkindRedeemDto[][] = [];
@@ -2661,7 +2710,11 @@ export class InkindsService {
         }
       );
 
-      return await this.beneficiaryBulkInkindRedeem(bulkPayloads, user, skipVendorAndPhaseValidation);
+      return await this.beneficiaryBulkInkindRedeem(
+        bulkPayloads,
+        user,
+        skipVendorAndPhaseValidation
+      );
     } catch (error: any) {
       this.logger.error(
         `Failed to redeem offline inkinds for vendor: ${error.message}`,
@@ -3406,7 +3459,8 @@ export class InkindsService {
 
         if (!res) {
           throw new RpcException({
-            message: 'Failed to create group and assign beneficiary for walk-in redemption',
+            message:
+              'Failed to create group and assign beneficiary for walk-in redemption',
             code: 'FAILED_TO_CREATE_WALK_IN_GROUP',
           });
         }
