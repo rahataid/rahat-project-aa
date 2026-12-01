@@ -59,7 +59,14 @@ export class GroupCashTransferService {
   }
 
   async update(dto: UpdateGroupCashTransferDto) {
-    const { uuid, ...data } = dto;
+    // const { uuid, ...data } = dto;
+    const { uuid, name, phone, bankDetails, extras } = dto;
+    const data = {
+      ...(name !== undefined ? { name } : {}),
+      ...(phone !== undefined ? { phone } : {}),
+      ...(bankDetails !== undefined ? { bankDetails } : {}),
+      ...(extras !== undefined ? { extras } : {}),
+    };
     try {
       this.logger.log(`Updating group cash transfer: ${uuid}`);
       await this.findOneOrThrow(uuid);
@@ -478,7 +485,8 @@ export class GroupCashTransferService {
 
     const defaultOpt = await this.db.otp.findUnique({ where: { email } });
 
-    const isExistingValid = defaultOpt?.otp && defaultOpt.expiresAt > new Date();
+    const isExistingValid =
+      defaultOpt?.otp && defaultOpt.expiresAt > new Date();
 
     // if existing OTP is expired, purge it so we can issue a fresh one
     if (defaultOpt && !isExistingValid) {
