@@ -1672,6 +1672,8 @@ export class InkindsService {
       `Processing inkind redemption for beneficiary: ${walletAddress}`
     );
 
+    console.log('ben inkind', { mediaUrl, fileName });
+
     this.logger.log(`otp exemption reasons comes as: `, options);
     try {
       let vendor;
@@ -1868,6 +1870,8 @@ export class InkindsService {
           ', '
         )}`
       );
+
+      console.log({ evidence });
 
       const where: Prisma.BeneficiaryInkindRedemptionWhereInput = {
         beneficiaryWallet,
