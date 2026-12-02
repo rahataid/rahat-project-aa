@@ -9,7 +9,7 @@ import '@openzeppelin/contracts/metatx/ERC2771Forwarder.sol';
 import '@openzeppelin/contracts/utils/Multicall.sol';
 import '../interfaces/ITriggerManager.sol';
 import '@openzeppelin/contracts/access/manager/AccessManaged.sol';
-import '@openzeppelin/contracts/access/manager/AccessManaged.sol';
+import '@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol';
 
 /// @title AAProject - Implementation of IAAProject interface
 /// @notice This contract implements the IAAProject interface and provides functionalities for managing beneficiaries, claims, and referrals.
@@ -87,9 +87,13 @@ contract AAProject is
   ///@param _amount amount to increase the budget
   ///@param _tokenAddress address of the token to increase budget
   ///@dev can only be called by admin.Mainly called during minting of tokens
-  function increaseTokenBudget(address _tokenAddress, uint256 _amount) public {
+  function increaseTokenBudget(
+    address _tokenAddress,
+    uint256 _amount
+  ) public restricted {
+    require(_tokenAddress != address(0), 'invalid token address');
+    require(_amount > 0, 'invalid amount');
     uint256 budget = tokenBudget(_tokenAddress);
-    //TODO might not be needed
     require(
       IERC20(_tokenAddress).totalSupply() >= budget + _amount,
       'Greater than total supply'
@@ -105,6 +109,8 @@ contract AAProject is
     address _address,
     uint _amount
   ) public restricted {
+    require(_address != address(0), 'invalid beneficiary');
+    require(_amount > 0, 'invalid amount');
     require(
       IERC20(defaultToken).balanceOf(address(this)) >=
         totalAmountAssigned + _amount,
@@ -125,14 +131,21 @@ contract AAProject is
   ///@notice function to remove beneficiaries
   ///@param _address address of the beneficiary to be removed
   ///@dev can only be called by project admin when project is open
-  function addBeneficiary(address _address) public {
+  function addBeneficiary(address _address) public restricted {
+    require(_address != address(0), 'invalid beneficiary');
     _addBeneficiary(_address);
   }
 
   ///@notice function to remove beneficiaries
   ///@param _address address of the beneficiary to be removed
   ///@dev can only be called by project admin when project is open
-  function removeBeneficiary(address _address) public {
+  function removeBeneficiary(address _address) public restricted {
+    require(_address != address(0), 'invalid beneficiary');
+    uint256 allocated = benTokens[_address];
+    if (allocated > 0) {
+      benTokens[_address] = 0;
+      totalAmountAssigned -= allocated;
+    }
     _removeBeneficiary(_address);
   }
 
@@ -148,32 +161,36 @@ contract AAProject is
     uint256 _tokenAssigned,
     address _assigner
   ) private {
+    require(_beneficiary != address(0), 'invalid beneficiary');
+    require(_tokenAddress != address(0), 'invalid token address');
+    require(_tokenAssigned > 0, 'invalid amount');
     require(benTokens[_beneficiary] >= _tokenAssigned, 'not enough balance');
-    IERC20(_tokenAddress).transfer(_beneficiary, _tokenAssigned);
-    benTokens[_beneficiary] = benTokens[_beneficiary] - _tokenAssigned;
-    totalAmountAssigned = totalAmountAssigned - _tokenAssigned;
+    benTokens[_beneficiary] -= _tokenAssigned;
+    totalAmountAssigned -= _tokenAssigned;
+    SafeERC20.safeTransfer(IERC20(_tokenAddress), _beneficiary, _tokenAssigned);
     emit ClaimAssigned(_beneficiary, _tokenAddress, _assigner);
   }
 
-  function assignClaims(address _beneficiary, uint256 _tokenAssigned) public {
+  function assignClaims(
+    address _beneficiary,
+    uint256 _tokenAssigned
+  ) public restricted {
     // require(TriggerManager.hasTriggered(), 'distribution not triggered');
     _assignClaims(_beneficiary, defaultToken, _tokenAssigned, _msgSender());
   }
 
-function transferTokenToVendor(
+  function transferTokenToVendor(
     address _benAddress,
     address _vendorAddress,
     uint _amount
-  ) public {
-    require(
-      benTokens[_benAddress] >= _amount,
-      'not enough balace'
-    );
+  ) public restricted {
+    require(_benAddress != address(0), 'invalid beneficiary');
+    require(_vendorAddress != address(0), 'invalid vendor');
+    require(_amount > 0, 'invalid amount');
+    require(benTokens[_benAddress] >= _amount, 'not enough balace');
     benTokens[_benAddress] -= _amount;
-    require(
-      IERC20(defaultToken).transfer(_vendorAddress, _amount),
-      'transfer failed'
-    );
+    totalAmountAssigned -= _amount;
+    SafeERC20.safeTransfer(IERC20(defaultToken), _vendorAddress, _amount);
     emit TokenTransferred(_benAddress, _vendorAddress, _amount);
   }
 
@@ -182,16 +199,22 @@ function transferTokenToVendor(
     address _vendorAddress,
     address _cashTokenAddress,
     uint _amount
-  ) public {
-    require(
-      benTokens[_benAddress] >= _amount,
-      'not enough balace'
-    );
+  ) public restricted {
+    require(_benAddress != address(0), 'invalid beneficiary');
+    require(_vendorAddress != address(0), 'invalid vendor');
+    require(_cashTokenAddress != address(0), 'invalid cash token');
+    require(_amount > 0, 'invalid amount');
+    require(benTokens[_benAddress] >= _amount, 'not enough balace');
     benTokens[_benAddress] -= _amount;
-    require( IERC20(defaultToken).transfer(_vendorAddress, _amount),'value token transfer failed' );
-    require( IERC20(_cashTokenAddress).transferFrom(_vendorAddress, _benAddress, _amount),'cash token transfer failed' );
-
+    totalAmountAssigned -= _amount;
     benCashTokens[_benAddress] += _amount;
+    SafeERC20.safeTransfer(IERC20(defaultToken), _vendorAddress, _amount);
+    SafeERC20.safeTransferFrom(
+      IERC20(_cashTokenAddress),
+      _vendorAddress,
+      _benAddress,
+      _amount
+    );
     emit TokenTransferred(_benAddress, _vendorAddress, _amount);
     emit CashTokenTransferred(_vendorAddress, _benAddress, _amount);
   } 

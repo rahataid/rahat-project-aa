@@ -47,7 +47,7 @@ contract RahatToken is
         string memory _currency,
         uint256 _price,
         string memory _description
-    ) public {
+    ) public OnlyOwner {
         price = _price;
         currency = _currency;
         description = _description;
@@ -72,9 +72,9 @@ contract RahatToken is
         super.burnFrom(_account, _value);
     }
 
-    function updateDescription(string memory _description) public {
+    function updateDescription(string memory _description) public OnlyOwner {
         description = _description;
-        emit UpdatedDescription(msg.sender, _description);
+        emit UpdatedDescription(_msgSender(), _description);
     }
 
     /// @dev overriding the method to ERC2771Context
