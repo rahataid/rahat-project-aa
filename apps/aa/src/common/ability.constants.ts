@@ -14,4 +14,7 @@ export const SUBJECTS = {
   PAYOUT: 'Payout',
   INKIND: 'Inkind',
   STAKEHOLDER: 'Stakeholder',
+  GRIEVANCE: 'Grievance',
+  VENDOR: 'vendor',
+  GROUP_CASH_TRANSFER: 'Group Cash Transfer',
 };
