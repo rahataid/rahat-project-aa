@@ -145,7 +145,12 @@ export class BeneficiaryInkindRedeemDto {
   @IsString()
   redeemedAt?: string;
 
-  /** Legacy: single URL string (paired with fileName). New: [{ mediaUrl, filename }]. */
+  /** Redemption evidence: [{ mediaUrl, filename }]. */
+  @IsOptional()
+  @IsArray()
+  evidence?: MediaItem[];
+
+  /** Legacy: single URL string (paired with fileName). Used only when `evidence` is absent. */
   @IsOptional()
   mediaUrl?: string | MediaItem[];
 

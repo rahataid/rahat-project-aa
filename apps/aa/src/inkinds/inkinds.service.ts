@@ -1657,9 +1657,14 @@ export class InkindsService {
       user,
       redeemedAt,
       otpExemptionReason,
+      evidence,
       mediaUrl,
       fileName,
     } = payload;
+
+    const evidenceMedia = evidence?.length
+      ? toMediaItems(evidence)
+      : toMediaItems(mediaUrl, fileName);
 
     if (!walletAddress || !inkinds || inkinds.length === 0) {
       throw new RpcException({
@@ -1672,9 +1677,11 @@ export class InkindsService {
       `Processing inkind redemption for beneficiary: ${walletAddress}`
     );
 
-    console.log('ben inkind', { mediaUrl, fileName });
+    this.logger.log(
+      `Inkind redemption evidence count: ${evidenceMedia.length}`
+    );
 
-    this.logger.log(`otp exemption reasons comes as: `, options);
+    this.logger.log(`OTP exemption reason: ${otpExemptionReason ?? 'none'}`);
     try {
       let vendor;
 
@@ -1831,7 +1838,7 @@ export class InkindsService {
           vendorAddress: user.wallet,
           inkindId: batchedInkinds,
           amount: totalAmount,
-          evidence: { mediaUrl, fileName },
+          evidence: { mediaUrl: evidenceMedia },
         });
       } catch (error) {
         this.logger.error(
