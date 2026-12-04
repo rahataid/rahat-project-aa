@@ -4,6 +4,7 @@ import { GroupCashTransferService } from './group-cash-transfer.service';
 import { PrismaService } from '@rumsan/prisma';
 import { GctTreasuryService } from './gct-treasury.service';
 import { GctOfframpClient } from './gct-offramp.client';
+import { OtpService } from '../otp/otp.service';
 
 const MOCK_UUID = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa';
 const MOCK_RECORD_UUID = 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb';
@@ -33,6 +34,7 @@ const mockFundRecord = {
 const mockPrisma = {
   groupCashTransferDetail: {
     findFirst: jest.fn(),
+    findUnique: jest.fn(),
     findMany: jest.fn(),
     create: jest.fn(),
     update: jest.fn(),
@@ -60,6 +62,8 @@ const mockOfframpClient = {
   instantOfframp: jest.fn(),
 };
 
+const mockOtpService = {};
+
 describe('GroupCashTransferService', () => {
   let service: GroupCashTransferService;
 
@@ -72,6 +76,7 @@ describe('GroupCashTransferService', () => {
         { provide: PrismaService, useValue: mockPrisma },
         { provide: GctTreasuryService, useValue: mockTreasuryService },
         { provide: GctOfframpClient, useValue: mockOfframpClient },
+        { provide: OtpService, useValue: mockOtpService },
       ],
     }).compile();
 
@@ -102,17 +107,26 @@ describe('GroupCashTransferService', () => {
   // ──────────────── update ────────────────
   describe('update', () => {
     it('updates an existing group cash transfer', async () => {
-      mockPrisma.groupCashTransferDetail.findFirst.mockResolvedValue(mockDetail);
+      mockPrisma.groupCashTransferDetail.findFirst
+        .mockResolvedValueOnce(mockDetail)
+        .mockResolvedValue(null);
+      mockPrisma.groupCashTransferDetail.findUnique.mockResolvedValue({
+        extras: null,
+      });
       mockPrisma.groupCashTransferDetail.update.mockResolvedValue({
         ...mockDetail,
         name: 'Updated Group',
       });
 
-      const result = await service.update({ uuid: MOCK_UUID, name: 'Updated Group' });
+      const payload = Object.assign(
+        { uuid: MOCK_UUID, name: 'Updated Group' },
+        { user: { id: 1, name: 'Authenticated user' } }
+      );
+      const result = await service.update(payload);
 
       expect(mockPrisma.groupCashTransferDetail.update).toHaveBeenCalledWith({
         where: { uuid: MOCK_UUID },
-        data: { name: 'Updated Group' },
+        data: { name: 'Updated Group', extras: {} },
       });
       expect(result.name).toBe('Updated Group');
     });
