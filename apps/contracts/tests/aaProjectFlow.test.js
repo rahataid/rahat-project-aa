@@ -107,7 +107,7 @@ describe('------ AA ProjectFlow Tests ------', function () {
       ]);
       cashTokenContractAddress = await cashTokenContract.getAddress();
       // await aaProjectContract.updateAdmin(await rahatDonorContract.getAddress(), true);
-      rahatDonorContract
+      await rahatDonorContract
         .connect(admin)
         .registerProject(await aaProjectContract.getAddress(), true);
     });
