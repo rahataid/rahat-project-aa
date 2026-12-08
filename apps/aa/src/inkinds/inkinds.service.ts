@@ -1878,8 +1878,6 @@ export class InkindsService {
         )}`
       );
 
-      console.log({ evidence });
-
       const where: Prisma.BeneficiaryInkindRedemptionWhereInput = {
         beneficiaryWallet,
         groupInkind: {
@@ -2924,7 +2922,6 @@ export class InkindsService {
           },
         },
       };
-      console.log('wuery build', query);
 
       const result = await paginate(this.prisma.vendorInkindRedemption, query, {
         page,
