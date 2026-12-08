@@ -25,7 +25,10 @@ export class ChainQueueService {
 
   constructor(private chainServiceRegistry: ChainServiceRegistry) {}
 
-  async disbursementStats(chainType?: ChainType, payload?: { startDate?: string; endDate?: string }): Promise<any> {
+  async disbursementStats(
+    chainType?: ChainType,
+    payload?: { startDate?: string; endDate?: string }
+  ): Promise<any> {
     this.logger.log(`disbursment Stats`);
     const chainService = await this.chainServiceRegistry.getChainService(
       chainType
@@ -195,6 +198,16 @@ export class ChainQueueService {
       chainType
     );
     return chainService.addCvaEvidence(data);
+  }
+
+  async addInkindEvidence(
+    data: AddCvaEvidenceDto,
+    chainType?: ChainType
+  ): Promise<any> {
+    const chainService = await this.chainServiceRegistry.getChainService(
+      chainType
+    );
+    return chainService.addInkindEvidence(data);
   }
 
   async addTrigger(data: AddTriggerDto, chainType?: ChainType): Promise<any> {

@@ -830,11 +830,14 @@ model BeneficiaryInkindRedemption {
 
   stockMovement InkindStockMovement?
 
-  redeemedAt DateTime @default(now())
+  redeemedAt DateTime  @default(now())
+  updatedAt  DateTime? @updatedAt()
 
   txHash             String?
   status             String  @default("PENDING")
   otpExemptionReason String?
+
+  info                Json?
 
   vendorUid String? @db.Uuid()
   Vendor    Vendor? @relation(fields: [vendorUid], references: [uuid])

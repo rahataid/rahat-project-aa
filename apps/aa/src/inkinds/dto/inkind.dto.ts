@@ -11,6 +11,7 @@ import {
   IsBoolean
 } from 'class-validator';
 import { Type } from 'class-transformer';
+import type { MediaItem } from '../../utils/evidence';
 
 export enum InkindType {
   WALK_IN = 'WALK_IN',
@@ -143,6 +144,19 @@ export class BeneficiaryInkindRedeemDto {
   @IsOptional()
   @IsString()
   redeemedAt?: string;
+
+  /** Redemption evidence: [{ mediaUrl, filename }]. */
+  @IsOptional()
+  @IsArray()
+  evidence?: MediaItem[];
+
+  /** Legacy: single URL string (paired with fileName). Used only when `evidence` is absent. */
+  @IsOptional()
+  mediaUrl?: string | MediaItem[];
+
+  @IsOptional()
+  @IsString()
+  fileName?: string;
 }
 
 export class GetGroupInkindLogsDto {

@@ -32,7 +32,10 @@ export interface IChainService {
   checkBalance(address: string): Promise<any>;
   getWalletBalance?(data: { address: string }): Promise<any>;
   getRahatTokenBalance?(data: { address: string }): Promise<any>;
-  getDisbursementStats(payload: { startDate?: string; endDate?: string }): Promise<any[]>;
+  getDisbursementStats(payload: {
+    startDate?: string;
+    endDate?: string;
+  }): Promise<any[]>;
 
   // Authentication operations
   verifyOtp(data: VerifyOtpDto): Promise<any>;
@@ -41,6 +44,8 @@ export interface IChainService {
 
   // CVA evidence: append media to the beneficiary's latest redeem record
   addCvaEvidence(data: AddCvaEvidenceDto): Promise<any>;
+
+  addInkindEvidence(data: AddCvaEvidenceDto): Promise<any>;
 
   // Trigger operations (optional for chains that support it)
   addTrigger?(data: AddTriggerDto): Promise<any>;
@@ -146,6 +151,8 @@ export interface RedeemInkindDto {
   vendorAddress: string;
   /** Total quantity redeemed across inkindId — used by chains that move real value (e.g. Stellar). */
   amount?: number;
+  /** Redemption evidence, written to each redemption's info.mediaUrl once the tx confirms. */
+  evidence?: { mediaUrl?: string | MediaItem[]; fileName?: string };
 }
 
 export interface RedeemInkindTokenForCashDto {

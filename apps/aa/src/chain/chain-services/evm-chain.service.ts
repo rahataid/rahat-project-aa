@@ -1,5 +1,11 @@
 import { InjectQueue } from '@nestjs/bull';
-import { Inject, Injectable, Logger, OnModuleInit, forwardRef } from '@nestjs/common';
+import {
+  Inject,
+  Injectable,
+  Logger,
+  OnModuleInit,
+  forwardRef,
+} from '@nestjs/common';
 import { ModuleRef } from '@nestjs/core';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { ClientProxy, RpcException } from '@nestjs/microservices';
@@ -133,7 +139,9 @@ export class EvmChainService implements IChainService, OnModuleInit {
       const chainConfig = await this.getChainConfig();
 
       if (beneficiaries.length === 0) {
-        this.logger.warn(`disburseBatch called with empty beneficiaries for group ${groupUuid}`);
+        this.logger.warn(
+          `disburseBatch called with empty beneficiaries for group ${groupUuid}`
+        );
         return {
           message: 'No beneficiaries to disburse',
           groupUuid,
@@ -192,11 +200,15 @@ export class EvmChainService implements IChainService, OnModuleInit {
           status: 'STARTED',
           isDisbursed: false,
           info: {
-            ...(groupToken?.info && { ...JSON.parse(JSON.stringify(groupToken.info)) }),
+            ...(groupToken?.info && {
+              ...JSON.parse(JSON.stringify(groupToken.info)),
+            }),
             batchStatus: initialBatchStatus,
             totalBatches: batches.length,
             totalBeneficiaries: beneficiaries.length,
-            disbursedBeneficiariesCount: initialBatchStatus.filter(b => b.status === 'CONFIRMED').reduce((sum, b) => sum + b.beneficiaryCount, 0),
+            disbursedBeneficiariesCount: initialBatchStatus
+              .filter((b) => b.status === 'CONFIRMED')
+              .reduce((sum, b) => sum + b.beneficiaryCount, 0),
             lastUpdated: new Date().toISOString(),
           },
         },
@@ -461,7 +473,9 @@ export class EvmChainService implements IChainService, OnModuleInit {
     for (const { uuid, tokensReserved } of groups) {
       const activeToken = tokensReserved.find((t) => t.isDisbursed === false);
       if (!activeToken) {
-        this.logger.warn(`Group ${uuid} has no active token reservation, skipping`);
+        this.logger.warn(
+          `Group ${uuid} has no active token reservation, skipping`
+        );
         continue;
       }
 
@@ -472,8 +486,8 @@ export class EvmChainService implements IChainService, OnModuleInit {
         continue;
       }
 
-      const beneficiaryAddresses = resolved.map(b => b.walletAddress);
-      const amounts = resolved.map(b => b.amount);
+      const beneficiaryAddresses = resolved.map((b) => b.walletAddress);
+      const amounts = resolved.map((b) => b.amount);
 
       const groupToken = await this.prisma.beneficiaryGroupTokens.findFirst({
         where: { groupId: uuid, isDisbursed: false },
@@ -482,7 +496,9 @@ export class EvmChainService implements IChainService, OnModuleInit {
       });
 
       if (!groupToken) {
-        this.logger.warn(`No undisbursed token record for group ${uuid}, skipping`);
+        this.logger.warn(
+          `No undisbursed token record for group ${uuid}, skipping`
+        );
         continue;
       }
 
@@ -522,7 +538,7 @@ export class EvmChainService implements IChainService, OnModuleInit {
             totalBatches: batches.length,
             totalBeneficiaries: resolved.length,
             disbursedBeneficiariesCount: initialBatchStatus
-              .filter(b => b.status === 'CONFIRMED')
+              .filter((b) => b.status === 'CONFIRMED')
               .reduce((sum, b) => sum + b.beneficiaryCount, 0),
             dName,
             lastUpdated: new Date().toISOString(),
@@ -531,9 +547,13 @@ export class EvmChainService implements IChainService, OnModuleInit {
       });
 
       // Only queue batch 0 — it self-requeues subsequent batches
-      const firstUnconfirmedIndex = initialBatchStatus.findIndex(b => b.status !== 'CONFIRMED');
+      const firstUnconfirmedIndex = initialBatchStatus.findIndex(
+        (b) => b.status !== 'CONFIRMED'
+      );
       if (firstUnconfirmedIndex === -1) {
-        this.logger.log(`Group ${uuid} all batches already confirmed, skipping`);
+        this.logger.log(
+          `Group ${uuid} all batches already confirmed, skipping`
+        );
         continue;
       }
 
@@ -557,7 +577,9 @@ export class EvmChainService implements IChainService, OnModuleInit {
         }
       );
 
-      this.logger.log(`Queued disbursement for group ${uuid}: ${batches.length} batches, ${resolved.length} beneficiaries`);
+      this.logger.log(
+        `Queued disbursement for group ${uuid}: ${batches.length} batches, ${resolved.length} beneficiaries`
+      );
     }
 
     return {
@@ -872,7 +894,7 @@ export class EvmChainService implements IChainService, OnModuleInit {
    * Get disbursement progress for a beneficiary group
    * Delegates to beneficiary service which reads batchStatus from info JSON field
    * Returns progress metrics including completed/failed/pending batches and percentage
-   * 
+   *
    * Why delegate to beneficiary service:
    * - Keeps chain service focused on chain-specific operations
    * - Beneficiary service has direct access to group token records
@@ -925,7 +947,10 @@ export class EvmChainService implements IChainService, OnModuleInit {
       });
 
       if (!vendor) {
-        throw new RpcException({ message: 'Vendor not found', code: 'PAYOUT_ERR_VENDOR_NOT_FOUND' });
+        throw new RpcException({
+          message: 'Vendor not found',
+          code: 'PAYOUT_ERR_VENDOR_NOT_FOUND',
+        });
       }
 
       const amount = verifyOtpDto?.amount;
@@ -1237,6 +1262,40 @@ export class EvmChainService implements IChainService, OnModuleInit {
     return { redeemUuid: redeem.uuid, mediaUrl: info.mediaUrl };
   }
 
+  async addInkindEvidence(data: AddCvaEvidenceDto): Promise<any> {
+    const evidence = toMediaItems(data.evidence);
+    if (!evidence.length) {
+      throw new RpcException({
+        message: 'No evidence provided',
+        code: 'CVA_EVIDENCE_EMPTY',
+      });
+    }
+
+    const keys = await this.getSecretByPhone(data.phoneNumber);
+    const redeem = keys?.address
+      ? await this.prisma.beneficiaryInkindRedemption.findFirst({
+          where: { beneficiaryWallet: keys.address },
+          orderBy: { redeemedAt: 'desc' },
+        })
+      : null;
+    if (!redeem) {
+      throw new RpcException({
+        message: 'No BeneficiaryRedeem record found',
+        code: 'NO_BENEFICIARY_REDEEM_FOUND',
+      });
+    }
+
+    const info = { ...((redeem?.info as Record<string, any>) ?? {}) };
+    info.mediaUrl = [...getInfoMedia(info), ...evidence];
+    delete info.fileName;
+
+    await this.prisma.beneficiaryInkindRedemption.update({
+      where: { uuid: redeem.uuid },
+      data: { info },
+    });
+    return { redeemUuid: redeem.uuid, mediaUrl: info.mediaUrl };
+  }
+
   validateAddress(address: string): boolean {
     const isValid = ethers.isAddress(address);
     this.logger.debug(`Address validation for ${address}: ${isValid}`);
@@ -1536,13 +1595,19 @@ export class EvmChainService implements IChainService, OnModuleInit {
       },
     });
     if (!vendor) {
-      throw new RpcException({ message: 'Vendor not found', code: 'PAYOUT_ERR_VENDOR_NOT_FOUND' });
+      throw new RpcException({
+        message: 'Vendor not found',
+        code: 'PAYOUT_ERR_VENDOR_NOT_FOUND',
+      });
     }
 
     // Get beneficiary wallet address first
     const keys = await this.getSecretByPhone(sendOtpDto.phoneNumber);
     if (!keys) {
-      throw new RpcException({ message: 'Beneficiary address not found', code: 'PAYOUT_ERR_BENEFICIARY_ADDRESS_NOT_FOUND' });
+      throw new RpcException({
+        message: 'Beneficiary address not found',
+        code: 'PAYOUT_ERR_BENEFICIARY_ADDRESS_NOT_FOUND',
+      });
     }
 
     let beneficiaryTokenBalance: number;
@@ -1551,7 +1616,10 @@ export class EvmChainService implements IChainService, OnModuleInit {
     beneficiaryTokenBalance = Number(balanceData.balance);
 
     if (!beneficiaryTokenBalance) {
-      throw new RpcException({ message: 'Beneficiary token balance not found', code: 'STELLAR_ERR_TOKEN_BALANCE_NOT_FOUND' });
+      throw new RpcException({
+        message: 'Beneficiary token balance not found',
+        code: 'STELLAR_ERR_TOKEN_BALANCE_NOT_FOUND',
+      });
     }
 
     this.logger.log(
@@ -1572,7 +1640,10 @@ export class EvmChainService implements IChainService, OnModuleInit {
     }
 
     if (Number(amount) <= 0) {
-      throw new RpcException({ message: 'Amount must be greater than 0', code: 'PAYOUT_ERR_AMOUNT_NOT_POSITIVE' });
+      throw new RpcException({
+        message: 'Amount must be greater than 0',
+        code: 'PAYOUT_ERR_AMOUNT_NOT_POSITIVE',
+      });
     }
 
     // Check if beneficiary has tokens in the contract before sending OTP
@@ -1666,7 +1737,10 @@ export class EvmChainService implements IChainService, OnModuleInit {
 
       if (!beneficiary) {
         this.logger.error('Beneficiary not found');
-        throw new RpcException({ message: 'Beneficiary not found', code: 'PAYOUT_ERR_BENEFICIARY_NOT_FOUND' });
+        throw new RpcException({
+          message: 'Beneficiary not found',
+          code: 'PAYOUT_ERR_BENEFICIARY_NOT_FOUND',
+        });
       }
 
       if (!beneficiary.groupedBeneficiaries) {
@@ -1712,7 +1786,10 @@ export class EvmChainService implements IChainService, OnModuleInit {
             .map((g) => g.beneficiaryGroupId)
             .join(', ')}`
         );
-        throw new RpcException({ message: 'Beneficiary group not found', code: 'PAYOUT_ERR_GROUP_NOT_FOUND' });
+        throw new RpcException({
+          message: 'Beneficiary group not found',
+          code: 'PAYOUT_ERR_GROUP_NOT_FOUND',
+        });
       }
 
       // active = disbursed and its payout is neither completed nor explicitly skipped
@@ -1728,14 +1805,19 @@ export class EvmChainService implements IChainService, OnModuleInit {
       );
 
       this.logger.debug(
-        `[SendOtp] phone=${phone}: ${payoutEligibleGroups.length} eligible group(s), ${candidates.length} active token(s) [${candidates
+        `[SendOtp] phone=${phone}: ${
+          payoutEligibleGroups.length
+        } eligible group(s), ${candidates.length} active token(s) [${candidates
           .map((c) => `${c.group.uuid}/${c.token.uuid}`)
           .join(', ')}]`
       );
 
       if (!candidates.length) {
         this.logger.error('Tokens not reserved for the group');
-        throw new RpcException({ message: 'Tokens not reserved for the group', code: 'PAYOUT_ERR_TOKENS_NOT_RESERVED' });
+        throw new RpcException({
+          message: 'Tokens not reserved for the group',
+          code: 'PAYOUT_ERR_TOKENS_NOT_RESERVED',
+        });
       }
 
       // genuinely ambiguous only when active payouts exist in more than one group
