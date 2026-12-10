@@ -57,7 +57,7 @@ import {
   GetVendorInkindRedemptionDto,
   UpdateVendorInkindRedeemStatusDto,
 } from './dto/vendorInkindRedem.dto';
-import { MediaItem, toMediaItems } from '../utils/evidence';
+import { MediaItem, getInfoMedia, toMediaItems } from '../utils/evidence';
 
 const paginate: PaginatorTypes.PaginateFunction = paginator({ perPage: 10 });
 const DEFAULT_BULK_BATCH_SIZE = parseInt(
@@ -1419,6 +1419,7 @@ export class InkindsService {
               extras: true,
             },
           },
+
           Vendor: {
             select: {
               uuid: true,
@@ -3606,6 +3607,7 @@ export class InkindsService {
       redeemedAt: redemption.redeemedAt,
       txHash: redemption.txHash,
       otpExemptionReason: redemption.otpExemptionReason ?? null,
+      evidence: getInfoMedia(redemption.info as Record<string, any> | null),
       beneficiary: {
         uuid: redemption.beneficiary.uuid,
         walletAddress: redemption.beneficiary.walletAddress,
