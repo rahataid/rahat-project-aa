@@ -1784,11 +1784,16 @@ export class StellarChainService implements IChainService, OnModuleInit {
 
       group.groupedBeneficiaries.forEach(({ Beneficiary }) => {
         const phone = Beneficiary.pii?.phone || Beneficiary.phone || '';
-        const walletAddress =
-          Beneficiary.walletAddressDetails?.find(
-            (w: { address: string; chainType: string }) =>
-              w.chainType?.toLowerCase() === 'stellar'
-          )?.address ?? Beneficiary.walletAddress;
+        const walletAddress = Beneficiary.walletAddressDetails?.find(
+          (w: { address: string; chainType: string }) =>
+            w.chainType?.toLowerCase() === 'stellar'
+        )?.address;
+        if (!walletAddress) {
+          this.logger.warn(
+            `Beneficiary ${Beneficiary.uuid} has no Stellar wallet address — skipping from disbursement`
+          );
+          return;
+        }
         const name = Beneficiary.pii?.name || Beneficiary.name || walletAddress;
         const amount = tokenPerBeneficiary;
 
