@@ -484,9 +484,7 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-node-modules-
 
-      # Reset Nx daemon and cache state
-      - name: Reset Nx
-        run: pnpm nx reset
+      
 
       # Cache Nx build cache
       - name: Cache Nx
@@ -517,6 +515,10 @@ jobs:
             pnpm install
           fi
 
+      # Reset Nx daemon and cache state
+      - name: Reset Nx
+        run: pnpm nx reset
+        
       # Generate Prisma client
       - name: Generate Prisma client
         run: pnpm prisma:generate
