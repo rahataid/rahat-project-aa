@@ -32,6 +32,7 @@ contract TriggerManager is ITriggerManager {
   }
 
   mapping(bytes32 => TriggerSource) public triggerSources;
+  mapping(bytes32 => bool) public sourceTriggered;
   Trigger[] public triggers;
 
   uint256 public requiredTriggers;
@@ -46,6 +47,8 @@ contract TriggerManager is ITriggerManager {
     string memory sourceDetails,
     address triggerAddress
   ) public {
+    require(sourceId != bytes32(0), 'Invalid sourceId');
+    require(triggerAddress != address(0), 'Invalid trigger address');
     triggerSourceIds.add(sourceId);
     triggerSources[sourceId] = TriggerSource({
       sourceName: sourceName,
@@ -61,12 +64,20 @@ contract TriggerManager is ITriggerManager {
   }
 
   function removeTriggerSource(bytes32 sourceId) public {
+    require(triggerSourceIds.contains(sourceId), 'Invalid source');
     triggerSourceIds.remove(sourceId);
     delete triggerSources[sourceId];
+    delete sourceTriggered[sourceId];
   }
 
   function trigger(bytes32 sourceId) public {
     require(triggerSourceIds.contains(sourceId), 'Invalid source');
+    require(
+      triggerSources[sourceId].triggerAddress == msg.sender,
+      'Unauthorized trigger source'
+    );
+    require(!sourceTriggered[sourceId], 'Source already triggered');
+    sourceTriggered[sourceId] = true;
     triggers.push(Trigger(sourceId, msg.sender));
     emit TriggerInitialized(sourceId, msg.sender);
   }

@@ -3,6 +3,7 @@ pragma solidity 0.8.23;
 
 import '@openzeppelin/contracts/utils/structs/EnumerableSet.sol';
 import '@openzeppelin/contracts/token/ERC20/IERC20.sol';
+import '@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol';
 import '@openzeppelin/contracts/utils/Multicall.sol';
 import '@openzeppelin/contracts/metatx/ERC2771Context.sol';
 import '../interfaces/IRahatProject.sol';
@@ -116,9 +117,17 @@ abstract contract AbstractProject is Multicall {
     uint256 _amount
   ) internal {
     // require(RahatCommunity.isProject(address(this)), 'project not approved');
+    require(_tokenAddress != address(0), 'invalid token address');
+    require(_from != address(0), 'invalid sender');
+    require(_amount > 0, 'invalid amount');
 
-    IERC20(_tokenAddress).transferFrom(_from, address(this), _amount);
     _tokenBudgetIncrease(_tokenAddress, _amount);
+    SafeERC20.safeTransferFrom(
+      IERC20(_tokenAddress),
+      _from,
+      address(this),
+      _amount
+    );
     emit TokenReceived(_tokenAddress, _from, _amount);
   }
 
@@ -127,8 +136,12 @@ abstract contract AbstractProject is Multicall {
     uint _amount,
     address _to
   ) internal {
-    IERC20(_tokenAddress).transfer(_to, _amount);
+    require(_tokenAddress != address(0), 'invalid token address');
+    require(_to != address(0), 'invalid recipient');
+    require(_amount > 0, 'invalid amount');
+
     _tokenBudgetDecrease(_tokenAddress, _amount);
+    SafeERC20.safeTransfer(IERC20(_tokenAddress), _to, _amount);
     emit TokenTransfer(_tokenAddress, _to, _amount);
   }
 

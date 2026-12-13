@@ -55,7 +55,11 @@ contract RahatDonor is AbstractTokenActions, ERC165, AccessManaged {
   //   return _tokenAddress;
   // }
 
-  function mintToken(address _token, uint256 _amount) public {
+  function mintToken(
+    address _token,
+    uint256 _amount
+  ) public restricted onlyValidAddress(_token) {
+    require(_amount > 0, 'Invalid amount');
     RahatToken(_token).mint(address(this), _amount);
   }
 
@@ -70,7 +74,16 @@ contract RahatDonor is AbstractTokenActions, ERC165, AccessManaged {
     address _cashToken,
     address _cashTokenReciever,
     uint256 _amount
-  ) public returns (bool) {
+  )
+    public
+    restricted
+    onlyValidAddress(_projectToken)
+    onlyValidAddress(_projectAddress)
+    onlyValidAddress(_cashToken)
+    onlyValidAddress(_cashTokenReciever)
+    returns (bool)
+  {
+    require(_amount > 0, 'Invalid amount');
     RahatToken token = RahatToken(_projectToken);
     token.mint(_projectAddress, _amount);
     CashToken(_cashToken).mint(_cashTokenReciever,_amount);
@@ -80,15 +93,24 @@ contract RahatDonor is AbstractTokenActions, ERC165, AccessManaged {
     return true;
   }
 
-  function addTokenOwner(address _token, address _ownerAddress) public restricted {
+  function addTokenOwner(
+    address _token,
+    address _ownerAddress
+  ) public restricted onlyValidAddress(_token) onlyValidAddress(_ownerAddress) {
     RahatToken(_token).addOwner(_ownerAddress);
   }
 
-  function registerProject(address _projectAddress, bool status) public restricted {
+  function registerProject(
+    address _projectAddress,
+    bool status
+  ) public restricted onlyValidAddress(_projectAddress) {
     _registeredProject[_projectAddress] = status;
   }
 
-  function changeCashTokenOwnerShip(address _cashTokenAddress, address _newOwner) public restricted {
+  function changeCashTokenOwnerShip(
+    address _cashTokenAddress,
+    address _newOwner
+  ) public restricted onlyValidAddress(_cashTokenAddress) onlyValidAddress(_newOwner) {
     CashToken(_cashTokenAddress).transferOwnership(_newOwner);
   }
 
