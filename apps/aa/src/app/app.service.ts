@@ -1,4 +1,5 @@
 import { Injectable, Logger } from '@nestjs/common';
+import { EventEmitter2 } from '@nestjs/event-emitter';
 import { SettingsService } from '@rumsan/settings';
 import { PrismaService } from '@rumsan/prisma';
 import { Prisma, SettingDataType } from '@prisma/client';
@@ -11,6 +12,8 @@ import { getVersionFromPackageJson } from '../utils/version.helper';
 import { sanitizeSettingValue } from './settings-sanitizer';
 import { UpdateSettingsPayloadDto } from './dto/update-settings-payload.dto';
 import { UpdateSettingsByNameDto } from './dto/update-settings-by-name.dto';
+import { EVENTS } from '../constants';
+import { APPROVAL_FLOW_SETTINGS } from '../approvals/approval-settings';
 
 @Injectable()
 export class AppService {
@@ -18,7 +21,8 @@ export class AppService {
 
   constructor(
     private readonly settingService: SettingsService,
-    private readonly prisma: PrismaService
+    private readonly prisma: PrismaService,
+    private readonly eventEmitter: EventEmitter2
   ) {
     this.refreshSettings();
   }
@@ -42,7 +46,19 @@ export class AppService {
   }
 
   async addSettings(dto: any) {
-    return this.settingService.create(dto);
+    const created = await this.settingService.create(dto);
+    this.announceApprovalSettingsChange([dto?.name]);
+    return created;
+  }
+
+  private announceApprovalSettingsChange(names: string[]) {
+    if (
+      names.some(
+        (name) => String(name ?? '').toUpperCase() === APPROVAL_FLOW_SETTINGS
+      )
+    ) {
+      this.eventEmitter.emit(EVENTS.APPROVAL.SETTINGS_CHANGED);
+    }
   }
 
   async listSettings() {
@@ -93,6 +109,7 @@ export class AppService {
     }
 
     await this.refreshSettings();
+    this.announceApprovalSettingsChange(upserted);
 
     return { projectId, upserted };
   }
@@ -150,6 +167,7 @@ export class AppService {
     }
 
     await this.refreshSettings();
+    this.announceApprovalSettingsChange(updated);
     this.logger.log(
       `updateSettingsByName: done. updated=${updated.length} skipped=${skipped.length}`
     );

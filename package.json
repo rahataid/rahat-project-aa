@@ -32,6 +32,7 @@
     "seed:stellar": "ts-node prisma/seed-stellar.ts",
     "seed:stellar-sponsor": "ts-node prisma/seed-stellar-sponsor-settings.ts",
     "seed:disbursed-on-create": "ts-node prisma/seed-disbursed-on-create-settings.ts",
+    "seed:approval-flow": "ts-node prisma/seed-approval-flow-settings.ts",
     "prisma:studio": "prisma studio",
     "prisma:generate": "prisma generate",
     "prisma:generate:watch": "prisma generate --watch",

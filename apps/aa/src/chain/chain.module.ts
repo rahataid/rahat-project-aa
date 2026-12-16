@@ -12,6 +12,7 @@ import { CORE_MODULE } from '../constants';
 import { PrismaModule } from '@rumsan/prisma';
 import { BeneficiaryModule } from '../beneficiary/beneficiary.module';
 import { OtpModule } from '../otp/otp.module';
+import { ApprovalsModule } from '../approvals/approvals.module';
 
 @Module({
   imports: [
@@ -36,6 +37,7 @@ import { OtpModule } from '../otp/otp.module';
     BullModule.registerQueue({ name: BQUEUE.STELLAR_INKIND_REDEEM }),
     forwardRef(() => BeneficiaryModule),
     OtpModule,
+    ApprovalsModule,
   ],
   controllers: [ChainController],
   providers: [
