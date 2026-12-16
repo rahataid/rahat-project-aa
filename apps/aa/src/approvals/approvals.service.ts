@@ -395,6 +395,7 @@ export class ApprovalsService implements OnApplicationBootstrap {
     const where: Prisma.ApprovalRequestWhereInput = {
       entityType: { in: types },
     };
+    if (dto.entityUuids?.length) where.entityUuid = { in: dto.entityUuids };
     if (dto.status) where.status = dto.status;
     if (dto.waitingLevel) {
       where.status = 'PENDING';

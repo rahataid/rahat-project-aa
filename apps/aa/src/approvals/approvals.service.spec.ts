@@ -578,6 +578,22 @@ describe('ApprovalsService', () => {
       );
     });
 
+    it('narrows the list to the given items', async () => {
+      await list({
+        entityType: 'DISBURSEMENT',
+        entityUuids: ['res-1', 'res-2'],
+      });
+
+      expect(prisma.approvalRequest.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: {
+            entityType: { in: ['DISBURSEMENT'] },
+            entityUuid: { in: ['res-1', 'res-2'] },
+          },
+        })
+      );
+    });
+
     it('attaches an entity summary with one lookup per type', async () => {
       const result = await list();
 

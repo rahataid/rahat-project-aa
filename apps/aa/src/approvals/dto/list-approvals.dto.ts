@@ -1,7 +1,16 @@
 import { ApiProperty } from '@nestjs/swagger';
 import { ApprovalEntityType, ApprovalStatus } from '@prisma/client';
 import { Type } from 'class-transformer';
-import { Allow, IsEnum, IsInt, IsOptional, IsString, Min } from 'class-validator';
+import {
+  Allow,
+  ArrayMaxSize,
+  IsArray,
+  IsEnum,
+  IsInt,
+  IsOptional,
+  IsString,
+  Min,
+} from 'class-validator';
 import { ApprovalActor } from './approval-actor.dto';
 
 export class ListApprovalsDto {
@@ -24,6 +33,17 @@ export class ListApprovalsDto {
   @IsInt()
   @Min(1)
   waitingLevel?: number;
+
+  @ApiProperty({
+    description: 'Only requests for these items (payout or reservation uuids)',
+    required: false,
+    type: [String],
+  })
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(100)
+  @IsString({ each: true })
+  entityUuids?: string[];
 
   @ApiProperty({ required: false })
   @IsOptional()
