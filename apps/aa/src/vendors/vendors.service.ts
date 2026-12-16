@@ -907,12 +907,14 @@ export class VendorsService {
         .filter(Boolean);
 
       // Get beneficiary details from API
+      const chainType =
+        await this.chainServiceRegistry.detectChainFromSettings();
       let benResponse = [];
       if (beneficiaryWalletAddresses.length) {
         benResponse = await lastValueFrom(
           this.client.send(
             { cmd: 'rahat.jobs.beneficiary.get_bulk_by_wallet' },
-            beneficiaryWalletAddresses
+            { walletAddresses: beneficiaryWalletAddresses, chainType }
           )
         );
       }
