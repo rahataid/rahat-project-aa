@@ -917,6 +917,7 @@ export class VendorsService {
         );
       }
 
+      console.log({ ...benResponse, beneficiaryWalletAddresses });
       // Group redeems by beneficiary wallet address; pick latest per beneficiary
       const redeemsByBen = new Map<string, typeof offlineRedeems>();
       for (const redeem of offlineRedeems) {
