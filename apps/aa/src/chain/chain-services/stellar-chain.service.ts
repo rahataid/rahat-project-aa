@@ -37,6 +37,8 @@ import { chunkArray } from '../../utils/utility';
 import { getOtpHash, verifyOtpHash } from '../../utils/hash';
 import { getInfoMedia, toMediaItems } from '../../utils/evidence';
 import { OtpService } from '../../otp/otp.service';
+import { isPayoutClosed } from '../../utils/getBeneficiaryRedemStatus';
+import { ApprovalsService } from '../../approvals/approvals.service';
 import { InkindsService } from '../../inkinds/inkinds.service';
 import { ModuleRef } from '@nestjs/core';
 import { InkindTxStatus } from '../../inkinds/dto/inkind.dto';
@@ -86,7 +88,8 @@ export class StellarChainService implements IChainService, OnModuleInit {
     @Inject(CORE_MODULE) private readonly client: ClientProxy,
     private readonly moduleRef: ModuleRef,
     private readonly eventEmitter: EventEmitter2,
-    private readonly otpService: OtpService
+    private readonly otpService: OtpService,
+    private readonly approvalsService: ApprovalsService
   ) {}
 
   async onModuleInit() {
@@ -726,6 +729,8 @@ export class StellarChainService implements IChainService, OnModuleInit {
         code: 'PAYOUT_ERR_SEND_OTP_MODE_NOT_ONLINE',
       });
     }
+
+    await this.approvalsService.assertRunnable('PAYOUT', payoutType.uuid);
 
     return this.sendOtpByPhone(data, payoutType.uuid);
   }
@@ -1934,7 +1939,8 @@ export class StellarChainService implements IChainService, OnModuleInit {
           (t) =>
             t.isDisbursed === true &&
             t.payout?.status !== 'COMPLETED' &&
-            !(t.payout?.extras as any)?.skippedAt
+            !(t.payout?.extras as any)?.skippedAt &&
+            !isPayoutClosed(t.payout?.extras)
         )
         .map((token) => ({ group, token }))
     );
