@@ -31,7 +31,7 @@ describe('ChainService disbursement approval', () => {
   let approvals: {
     createRequest: jest.Mock;
     notifyCreated: jest.Mock;
-    claimExecution: jest.Mock;
+    claimRerun: jest.Mock;
     releaseExecution: jest.Mock;
   };
   let service: ChainService;
@@ -47,19 +47,9 @@ describe('ChainService disbursement approval', () => {
           { uuid: 'res-1', groupId: 'g1' },
           { uuid: 'res-2', groupId: 'g2' },
         ]),
-        findUnique: jest.fn().mockResolvedValue({
-          uuid: 'res-1',
-          groupId: 'g1',
-          title: 'Phase 1 tokens',
-          isDisbursed: false,
-        }),
       },
       approvalRequest: {
         findMany: jest.fn().mockResolvedValue([]),
-        findUnique: jest
-          .fn()
-          .mockResolvedValue({ uuid: 'req-1', payload: { dName: 'Phase 1' } }),
-        update: jest.fn().mockResolvedValue({}),
       },
     };
     prisma.$transaction = jest.fn(async (fn: any) => fn(prisma));
@@ -70,7 +60,7 @@ describe('ChainService disbursement approval', () => {
         entityUuid,
       })),
       notifyCreated: jest.fn().mockResolvedValue(undefined),
-      claimExecution: jest.fn().mockResolvedValue(true),
+      claimRerun: jest.fn().mockResolvedValue(true),
       releaseExecution: jest.fn().mockResolvedValue(undefined),
     };
     service = new ChainService(
@@ -107,13 +97,14 @@ describe('ChainService disbursement approval', () => {
         dName: 'Phase 1',
         groups: ['g1', 'g2'],
         user: requester,
+        requestApproval: true,
       });
 
       expect(queue.disburse).not.toHaveBeenCalled();
       expect(prisma.beneficiaryGroupTokens.findMany).toHaveBeenCalledWith({
         where: { groupId: { in: ['g1', 'g2'] }, isDisbursed: false },
         orderBy: { createdAt: 'desc' },
-        select: { uuid: true, groupId: true },
+        select: { uuid: true, groupId: true, status: true },
       });
       expect(approvals.createRequest).toHaveBeenCalledTimes(2);
       expect(approvals.createRequest).toHaveBeenCalledWith(
@@ -141,7 +132,12 @@ describe('ChainService disbursement approval', () => {
         { uuid: 'res-old', groupId: 'g1' },
       ]);
 
-      await service.disburse({ dName: 'Phase 1', groups: ['g1'], user: requester });
+      await service.disburse({
+        dName: 'Phase 1',
+        groups: ['g1'],
+        user: requester,
+        requestApproval: true,
+      });
 
       expect(approvals.createRequest).toHaveBeenCalledTimes(1);
       expect(approvals.createRequest).toHaveBeenCalledWith(
@@ -160,7 +156,7 @@ describe('ChainService disbursement approval', () => {
           status: { notIn: ['STARTED', 'DISBURSED', 'PARTIALLY_DISBURSED'] },
         },
         orderBy: { createdAt: 'desc' },
-        select: { uuid: true, groupId: true },
+        select: { uuid: true, groupId: true, status: true },
       });
     });
 
@@ -183,11 +179,22 @@ describe('ChainService disbursement approval', () => {
 
     it('refuses when a group already has an approval in progress', async () => {
       prisma.approvalRequest.findMany.mockResolvedValue([
-        { entityUuid: 'res-1' },
+        {
+          uuid: 'req-1',
+          entityUuid: 'res-1',
+          status: 'PENDING',
+          approvedLevels: 0,
+          executedAt: null,
+        },
       ]);
 
       await expect(
-        service.disburse({ dName: 'Phase 1', groups: ['g1', 'g2'], user: requester })
+        service.disburse({
+          dName: 'Phase 1',
+          groups: ['g1', 'g2'],
+          user: requester,
+          requestApproval: true,
+        })
       ).rejects.toMatchObject({
         error: expect.objectContaining({
           code: 'DISBURSEMENT_ERR_PENDING_APPROVAL',
@@ -200,7 +207,13 @@ describe('ChainService disbursement approval', () => {
           entityUuid: { in: ['res-1', 'res-2'] },
           status: { not: 'REJECTED' },
         },
-        select: { entityUuid: true },
+        select: {
+          uuid: true,
+          entityUuid: true,
+          status: true,
+          approvedLevels: true,
+          executedAt: true,
+        },
       });
       expect(approvals.createRequest).not.toHaveBeenCalled();
     });
@@ -214,82 +227,283 @@ describe('ChainService disbursement approval', () => {
       );
 
       await expect(
-        service.disburse({ dName: 'Phase 1', groups: ['g1'], user: requester })
+        service.disburse({
+          dName: 'Phase 1',
+          groups: ['g1'],
+          user: requester,
+          requestApproval: true,
+        })
       ).rejects.toMatchObject(errorCode('DISBURSEMENT_ERR_PENDING_APPROVAL'));
       expect(approvals.notifyCreated).not.toHaveBeenCalled();
     });
   });
 
-  describe('onApprovalCompleted', () => {
-    const completed = {
-      approvalUuid: 'req-1',
-      entityType: 'DISBURSEMENT' as const,
+  describe('disburse again after approval', () => {
+    const ranAt = new Date('2026-12-10T08:00:00.000Z');
+    const approvedRequest = (overrides: Record<string, unknown> = {}) => ({
+      uuid: 'req-1',
       entityUuid: 'res-1',
-    };
+      status: 'APPROVED',
+      approvedLevels: 1,
+      executedAt: ranAt,
+      ...overrides,
+    });
+    const retry = (groups = ['g1']) =>
+      service.disburse({ dName: 'Phase 1 retry', groups, user: requester });
 
-    it('dispatches only the approved group, once', async () => {
-      approvals.claimExecution
-        .mockResolvedValueOnce(true)
-        .mockResolvedValueOnce(false);
+    beforeEach(() => {
+      prisma.beneficiaryGroupTokens.findMany.mockResolvedValue([
+        { uuid: 'res-1', groupId: 'g1', status: 'FAILED' },
+      ]);
+      prisma.approvalRequest.findMany.mockResolvedValue([approvedRequest()]);
+    });
 
-      await service.onApprovalCompleted(completed);
-      await service.onApprovalCompleted(completed);
+    it('starts a failed group again on its approval, without a new request', async () => {
+      const result = await retry();
 
-      expect(approvals.claimExecution).toHaveBeenCalledWith(
-        'DISBURSEMENT',
-        'res-1'
+      expect(approvals.claimRerun).toHaveBeenCalledWith(
+        expect.objectContaining({ uuid: 'req-1', executedAt: ranAt })
       );
-      expect(queue.disburse).toHaveBeenCalledTimes(1);
       expect(queue.disburse).toHaveBeenCalledWith({
-        dName: 'Phase 1',
+        dName: 'Phase 1 retry',
         groups: ['g1'],
       });
-      expect(prisma.approvalRequest.update).toHaveBeenCalledWith({
-        where: { uuid: 'req-1' },
-        data: { payload: Prisma.DbNull },
-      });
+      expect(approvals.createRequest).not.toHaveBeenCalled();
+      expect(result).toEqual({ pending: false, approvals: [], started: ['g1'] });
     });
 
-    it('ignores payout approvals', async () => {
-      await service.onApprovalCompleted({ ...completed, entityType: 'PAYOUT' });
+    it('starts an approved group whose first start was released', async () => {
+      prisma.approvalRequest.findMany.mockResolvedValue([
+        approvedRequest({ executedAt: null }),
+      ]);
+      prisma.beneficiaryGroupTokens.findMany.mockResolvedValue([
+        { uuid: 'res-1', groupId: 'g1', status: 'NOT_DISBURSED' },
+      ]);
 
-      expect(approvals.claimExecution).not.toHaveBeenCalled();
+      await retry();
+
+      expect(approvals.claimRerun).toHaveBeenCalledWith(
+        expect.objectContaining({ uuid: 'req-1', executedAt: null })
+      );
+      expect(queue.disburse).toHaveBeenCalledTimes(1);
+    });
+
+    it('still waits when layers were added before an approved group started', async () => {
+      settings.getPublic.mockResolvedValue({
+        value: {
+          enabledFor: { DISBURSEMENT: true },
+          layers: [
+            { label: 'Program review', notifyEmails: [] },
+            { label: 'Finance review', notifyEmails: [] },
+          ],
+        },
+      });
+      prisma.approvalRequest.findMany.mockResolvedValue([
+        approvedRequest({ executedAt: null }),
+      ]);
+
+      await expect(retry()).rejects.toMatchObject(
+        errorCode('DISBURSEMENT_ERR_PENDING_APPROVAL')
+      );
       expect(queue.disburse).not.toHaveBeenCalled();
     });
 
-    it('skips a reservation that is already disbursed', async () => {
-      prisma.beneficiaryGroupTokens.findUnique.mockResolvedValue({
-        uuid: 'res-1',
-        groupId: 'g1',
-        isDisbursed: true,
+    it('refuses an approved group whose disbursement is still running', async () => {
+      prisma.beneficiaryGroupTokens.findMany.mockResolvedValue([
+        { uuid: 'res-1', groupId: 'g1', status: 'STARTED' },
+      ]);
+
+      await expect(retry()).rejects.toMatchObject({
+        error: expect.objectContaining({
+          code: 'DISBURSEMENT_ERR_ALREADY_STARTED',
+          params: { groupUuids: ['g1'] },
+        }),
       });
-
-      await service.onApprovalCompleted(completed);
-
-      expect(approvals.claimExecution).not.toHaveBeenCalled();
+      expect(approvals.claimRerun).not.toHaveBeenCalled();
       expect(queue.disburse).not.toHaveBeenCalled();
     });
 
-    it('releases the claim when the dispatch throws', async () => {
-      const failure = new Error('queue down');
+    it('refuses when another start claimed the group first', async () => {
+      approvals.claimRerun.mockResolvedValue(false);
+
+      await expect(retry()).rejects.toMatchObject(
+        errorCode('DISBURSEMENT_ERR_ALREADY_STARTED')
+      );
+      expect(queue.disburse).not.toHaveBeenCalled();
+    });
+
+    it('releases the run when starting it throws', async () => {
+      const failure = new Error('chain unavailable');
       queue.disburse.mockRejectedValue(failure);
 
-      await expect(service.onApprovalCompleted(completed)).resolves.toBeUndefined();
-
+      await expect(retry()).rejects.toBe(failure);
       expect(approvals.releaseExecution).toHaveBeenCalledWith(
         'DISBURSEMENT',
         'res-1',
         failure
       );
     });
+  });
 
-    it('keeps the claim when only clearing the payload fails', async () => {
-      prisma.approvalRequest.update.mockRejectedValue(new Error('db blip'));
+  describe('send for approval and disburse modes', () => {
+    const approved = {
+      uuid: 'req-1',
+      entityUuid: 'res-1',
+      status: 'APPROVED',
+      approvedLevels: 1,
+      executedAt: null,
+    };
+    const waiting = {
+      uuid: 'req-2',
+      entityUuid: 'res-2',
+      status: 'PENDING',
+      approvedLevels: 0,
+      executedAt: null,
+    };
 
-      await expect(service.onApprovalCompleted(completed)).resolves.toBeUndefined();
+    beforeEach(() => {
+      prisma.beneficiaryGroupTokens.findMany.mockResolvedValue([
+        { uuid: 'res-1', groupId: 'g1', status: 'FAILED' },
+        { uuid: 'res-2', groupId: 'g2', status: 'NOT_DISBURSED' },
+      ]);
+    });
 
-      expect(queue.disburse).toHaveBeenCalledTimes(1);
-      expect(approvals.releaseExecution).not.toHaveBeenCalled();
+    it('sends a rejected group for approval again', async () => {
+      prisma.beneficiaryGroupTokens.findMany.mockResolvedValue([
+        { uuid: 'res-1', groupId: 'g1', status: 'NOT_DISBURSED' },
+      ]);
+
+      await service.disburse({
+        dName: 'Phase 1',
+        groups: ['g1'],
+        user: requester,
+        requestApproval: true,
+      });
+
+      expect(approvals.createRequest).toHaveBeenCalledTimes(1);
+      expect(approvals.createRequest).toHaveBeenCalledWith(
+        expect.objectContaining({ entityUuid: 'res-1' }),
+        prisma
+      );
+    });
+
+    it('refuses to send an approved group for approval again', async () => {
+      prisma.approvalRequest.findMany.mockResolvedValue([approved]);
+
+      await expect(
+        service.disburse({
+          dName: 'Phase 1',
+          groups: ['g1', 'g2'],
+          user: requester,
+          requestApproval: true,
+        })
+      ).rejects.toMatchObject({
+        error: expect.objectContaining({
+          code: 'DISBURSEMENT_ERR_ALREADY_APPROVED',
+          params: { groupUuids: ['g1'] },
+        }),
+      });
+      expect(approvals.createRequest).not.toHaveBeenCalled();
+    });
+
+    it('never disburses a send-for-approval call that has no user', async () => {
+      await expect(
+        service.disburse({
+          dName: 'Phase 1',
+          groups: ['g1'],
+          requestApproval: true,
+        })
+      ).rejects.toMatchObject(errorCode('APPROVAL_ERR_NOT_AUTHORIZED'));
+      expect(queue.disburse).not.toHaveBeenCalled();
+      expect(approvals.createRequest).not.toHaveBeenCalled();
+    });
+
+    it('refuses to send for approval when disbursement approval is off', async () => {
+      settings.getPublic.mockResolvedValue(approvalOff);
+
+      await expect(
+        service.disburse({
+          dName: 'Phase 1',
+          groups: ['g1'],
+          user: requester,
+          requestApproval: true,
+        })
+      ).rejects.toMatchObject(errorCode('DISBURSEMENT_ERR_APPROVAL_OFF'));
+      expect(queue.disburse).not.toHaveBeenCalled();
+      expect(approvals.createRequest).not.toHaveBeenCalled();
+    });
+
+    it('refuses to disburse a named group that has not been sent for approval', async () => {
+      await expect(
+        service.disburse({
+          dName: 'Phase 1',
+          groups: ['g1', 'g2'],
+          user: requester,
+        })
+      ).rejects.toMatchObject({
+        error: expect.objectContaining({
+          code: 'DISBURSEMENT_ERR_APPROVAL_REQUIRED',
+          params: { groupUuids: ['g1', 'g2'] },
+        }),
+      });
+      expect(approvals.createRequest).not.toHaveBeenCalled();
+      expect(queue.disburse).not.toHaveBeenCalled();
+    });
+
+    it('refuses to disburse a named group still waiting for approval', async () => {
+      prisma.approvalRequest.findMany.mockResolvedValue([approved, waiting]);
+
+      await expect(
+        service.disburse({
+          dName: 'Phase 1',
+          groups: ['g1', 'g2'],
+          user: requester,
+        })
+      ).rejects.toMatchObject({
+        error: expect.objectContaining({
+          code: 'DISBURSEMENT_ERR_PENDING_APPROVAL',
+          params: { groupUuids: ['g2'] },
+        }),
+      });
+      expect(queue.disburse).not.toHaveBeenCalled();
+    });
+
+    it('Disburse all starts only approved groups', async () => {
+      prisma.approvalRequest.findMany.mockResolvedValue([approved]);
+
+      const result = await service.disburse({ dName: 'Phase 1', user: requester });
+
+      expect(queue.disburse).toHaveBeenCalledWith({
+        dName: 'Phase 1',
+        groups: ['g1'],
+      });
+      expect(approvals.createRequest).not.toHaveBeenCalled();
+      expect(result).toEqual({ pending: false, approvals: [], started: ['g1'] });
+    });
+
+    it('Disburse all skips groups still waiting for approval', async () => {
+      prisma.approvalRequest.findMany.mockResolvedValue([approved, waiting]);
+
+      const result = await service.disburse({ dName: 'Phase 1', user: requester });
+
+      expect(queue.disburse).toHaveBeenCalledWith({
+        dName: 'Phase 1',
+        groups: ['g1'],
+      });
+      expect(result).toEqual({ pending: false, approvals: [], started: ['g1'] });
+    });
+
+    it('Disburse all with nothing approved says so', async () => {
+      const result = await service.disburse({ dName: 'Phase 1', user: requester });
+
+      expect(result).toEqual({
+        pending: false,
+        approvals: [],
+        started: [],
+        message: 'No approved groups to disburse',
+      });
+      expect(queue.disburse).not.toHaveBeenCalled();
+      expect(approvals.createRequest).not.toHaveBeenCalled();
     });
   });
 });

@@ -75,6 +75,18 @@ describe('ApprovalNotifier', () => {
     expect(sent.message.content).toContain('Wrong group');
   });
 
+  it('tells the requester an approved disbursement can now be disbursed', async () => {
+    await notifier.notifyRequester(request(), 'APPROVED');
+    await notifier.notifyRequester(request(), 'REJECTED', 'Wrong group');
+
+    expect(create.mock.calls[0][0].message.content).toContain(
+      'It can now be disbursed.'
+    );
+    expect(create.mock.calls[1][0].message.content).not.toContain(
+      'It can now be disbursed.'
+    );
+  });
+
   it('skips the requester when there is no requester email', async () => {
     await notifier.notifyRequester(
       request({ requestedByEmail: null }),

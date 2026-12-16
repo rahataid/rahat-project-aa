@@ -294,6 +294,20 @@ export class ApprovalsService implements OnApplicationBootstrap {
     return live === 0;
   }
 
+  async claimRerun(
+    request: Pick<ApprovalRequest, 'uuid' | 'executedAt'>
+  ): Promise<boolean> {
+    const claim = await this.prisma.approvalRequest.updateMany({
+      where: {
+        uuid: request.uuid,
+        status: 'APPROVED',
+        executedAt: request.executedAt,
+      },
+      data: { executedAt: new Date() },
+    });
+    return claim.count === 1;
+  }
+
   async releaseExecution(
     entityType: ApprovalEntityType,
     entityUuid: string,

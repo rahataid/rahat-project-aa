@@ -56,6 +56,9 @@ export class ApprovalNotifier {
       `Reference: ${escapeHtml(request.entityUuid)}`,
     ];
     if (reason) lines.push(`Reason: ${escapeHtml(reason)}`);
+    if (outcome === 'APPROVED' && request.entityType === 'DISBURSEMENT') {
+      lines.push('It can now be disbursed.');
+    }
     await this.send(
       [request.requestedByEmail],
       `${item} ${verb}`,

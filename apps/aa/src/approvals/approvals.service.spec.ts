@@ -526,6 +526,30 @@ describe('ApprovalsService', () => {
     });
   });
 
+  describe('claimRerun', () => {
+    const ranAt = new Date('2026-12-10T08:00:00.000Z');
+
+    it('claims an approved run that nobody has touched since it was read', async () => {
+      prisma.approvalRequest.updateMany.mockResolvedValue({ count: 1 });
+
+      await expect(
+        service.claimRerun({ uuid: 'req-1', executedAt: ranAt })
+      ).resolves.toBe(true);
+      expect(prisma.approvalRequest.updateMany).toHaveBeenCalledWith({
+        where: { uuid: 'req-1', status: 'APPROVED', executedAt: ranAt },
+        data: { executedAt: expect.any(Date) },
+      });
+    });
+
+    it('loses the claim when another start got there first', async () => {
+      prisma.approvalRequest.updateMany.mockResolvedValue({ count: 0 });
+
+      await expect(
+        service.claimRerun({ uuid: 'req-1', executedAt: null })
+      ).resolves.toBe(false);
+    });
+  });
+
   describe('list', () => {
     const list = (overrides: Record<string, unknown> = {}) =>
       service.list({ user: approver, appId: 'project-1', ...overrides } as any);
