@@ -13,6 +13,8 @@ import { PrismaService } from '@rumsan/prisma';
 import { SettingsService } from '@rumsan/settings';
 import { getOtpHash, verifyOtpHash } from '../../utils/hash';
 import { getInfoMedia, toMediaItems } from '../../utils/evidence';
+import { isPayoutClosed } from '../../utils/getBeneficiaryRedemStatus';
+import { ApprovalsService } from '../../approvals/approvals.service';
 import { Queue } from 'bull';
 import { ethers } from 'ethers';
 import { lastValueFrom } from 'rxjs';
@@ -70,7 +72,8 @@ export class EvmChainService implements IChainService, OnModuleInit {
     private readonly moduleRef: ModuleRef,
     private readonly eventEmitter: EventEmitter2,
     @Inject(forwardRef(() => BeneficiaryService))
-    private readonly beneficiaryService: BeneficiaryService
+    private readonly beneficiaryService: BeneficiaryService,
+    private readonly approvalsService: ApprovalsService
   ) {}
 
   async onModuleInit() {
@@ -935,6 +938,8 @@ export class EvmChainService implements IChainService, OnModuleInit {
       });
     }
 
+    await this.approvalsService.assertRunnable('PAYOUT', payoutType.uuid);
+
     return this.sendOtpByPhone(sendOtpDto, payoutType.uuid);
   }
 
@@ -1792,14 +1797,16 @@ export class EvmChainService implements IChainService, OnModuleInit {
         });
       }
 
-      // active = disbursed and its payout is neither completed nor explicitly skipped
+      // active = disbursed and its payout is neither completed, explicitly
+      // skipped, cancelled nor rejected during approval
       const candidates = beneficiaryGroups.flatMap((group) =>
         group.tokensReserved
           .filter(
             (t) =>
               t.isDisbursed === true &&
               t.payout?.status !== 'COMPLETED' &&
-              !(t.payout?.extras as any)?.skippedAt
+              !(t.payout?.extras as any)?.skippedAt &&
+              !isPayoutClosed(t.payout?.extras)
           )
           .map((token) => ({ group, token }))
       );

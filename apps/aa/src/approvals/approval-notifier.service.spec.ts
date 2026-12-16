@@ -84,6 +84,18 @@ describe('ApprovalNotifier', () => {
     expect(create).not.toHaveBeenCalled();
   });
 
+  it('sends no email for payout approvals yet', async () => {
+    const payout = request({ entityType: 'PAYOUT', entityUuid: 'pay-1' });
+
+    await notifier.notifyLayer(payout, 1, {
+      label: 'Program review',
+      notifyEmails: ['program@example.org'],
+    });
+    await notifier.notifyRequester(payout, 'APPROVED');
+
+    expect(create).not.toHaveBeenCalled();
+  });
+
   it('swallows comms errors and logs the request uuid', async () => {
     const errorLog = jest.spyOn(Logger.prototype, 'error').mockImplementation();
     Object.defineProperty(comms, 'broadcast', {

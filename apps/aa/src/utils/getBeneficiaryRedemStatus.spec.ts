@@ -1,4 +1,7 @@
-import { calculatePayoutStatus } from './getBeneficiaryRedemStatus';
+import {
+  calculatePayoutStatus,
+  isPayoutClosed,
+} from './getBeneficiaryRedemStatus';
 
 const payout = (statuses: string[]) =>
   ({
@@ -27,5 +30,20 @@ describe('calculatePayoutStatus', () => {
   it('CANCELLED redeems (skipped payout) still render the payout as failed/partial', () => {
     expect(calculatePayoutStatus(payout(['CANCELLED', 'CANCELLED']))).toBe('FAILED');
     expect(calculatePayoutStatus(payout(['COMPLETED', 'CANCELLED']))).toBe('PARTIALLY_COMPLETED');
+  });
+});
+
+describe('isPayoutClosed', () => {
+  it('treats a cancelled payout as closed', () => {
+    expect(isPayoutClosed({ cancelledBy: 'ops@example.com' })).toBe(true);
+  });
+
+  it('treats a rejected payout as closed', () => {
+    expect(isPayoutClosed({ rejectedBy: 'lead@example.com' })).toBe(true);
+  });
+
+  it('treats a payout without either mark as open', () => {
+    expect(isPayoutClosed(null)).toBe(false);
+    expect(isPayoutClosed({ payoutTriggeredAt: 'x' })).toBe(false);
   });
 });

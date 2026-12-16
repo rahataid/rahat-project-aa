@@ -78,3 +78,8 @@ export function calculatePayoutStatus(
 
   return 'PENDING';
 }
+
+export function isPayoutClosed(extras: unknown): boolean {
+  const marks = (extras ?? {}) as { cancelledBy?: unknown; rejectedBy?: unknown };
+  return !!marks.cancelledBy || !!marks.rejectedBy;
+}

@@ -18,6 +18,7 @@ import { ACTIONS } from '../common/ability.constants';
 import { EVENTS } from '../constants';
 import { ApprovalAbilityService } from './approval-ability.service';
 import { ApprovalNotifier } from './approval-notifier.service';
+import { isPayoutClosed } from '../utils/getBeneficiaryRedemStatus';
 import {
   APPROVAL_SUBJECT,
   ApprovalFlowSettings,
@@ -42,7 +43,7 @@ export type ApprovalEvent = {
 export type CreateApprovalRequestInput = {
   entityType: ApprovalEntityType;
   entityUuid: string;
-  requestedBy?: ApprovalActor | null;
+  requestedBy?: Partial<ApprovalActor> | null;
   payload?: Prisma.InputJsonValue;
 };
 
@@ -54,6 +55,7 @@ export type ReevaluationResult = {
   approved: number;
   reopened: number;
   closed: number;
+  backfilled: number;
 };
 
 type DecisionContext = {
@@ -120,7 +122,12 @@ export class ApprovalsService implements OnApplicationBootstrap {
   async reevaluateAll(opts: {
     reemitApproved: boolean;
   }): Promise<ReevaluationResult> {
-    const result: ReevaluationResult = { approved: 0, reopened: 0, closed: 0 };
+    const result: ReevaluationResult = {
+      approved: 0,
+      reopened: 0,
+      closed: 0,
+      backfilled: 0,
+    };
     let settings: ApprovalFlowSettings;
     try {
       settings = await readApprovalFlowSettings(this.settingsService);
@@ -149,9 +156,18 @@ export class ApprovalsService implements OnApplicationBootstrap {
       }
     }
 
-    if (result.approved || result.reopened || result.closed) {
+    if (effectiveLayerCount(settings, 'PAYOUT') > 0) {
+      result.backfilled = await this.backfillPayouts();
+    }
+
+    if (
+      result.approved ||
+      result.reopened ||
+      result.closed ||
+      result.backfilled
+    ) {
       this.logger.log(
-        `Approval re-check: ${result.approved} released, ${result.reopened} reopened, ${result.closed} closed`
+        `Approval re-check: ${result.approved} released, ${result.reopened} reopened, ${result.closed} closed, ${result.backfilled} payouts back-filled`
       );
     }
     return result;
@@ -293,10 +309,54 @@ export class ApprovalsService implements OnApplicationBootstrap {
       data: { executedAt: null },
     });
     this.logger.error(
-      `Starting approved ${entityType} ${entityUuid} failed; it will be retried at the next boot: ${
+      `Starting approved ${entityType} ${entityUuid} failed; its approved run was released so it can start again: ${
         (error as Error)?.message ?? JSON.stringify(error)
       }`
     );
+  }
+
+  async assertRunnable(entityType: 'PAYOUT', entityUuid: string): Promise<void> {
+    const request = await this.findLive(entityType, entityUuid);
+    if (!request || request.executedAt) return;
+    if (request.status === 'REJECTED') {
+      fail(
+        'This payout was rejected during approval',
+        'PAYOUT_ERR_APPROVAL_REJECTED',
+        { uuid: entityUuid }
+      );
+    }
+    const settings = await readApprovalFlowSettings(this.settingsService);
+    const layerCount = effectiveLayerCount(settings, entityType);
+    if (request.status === 'APPROVED' && request.approvedLevels >= layerCount) {
+      return;
+    }
+    const waitingLevel = request.approvedLevels + 1;
+    fail(
+      'This payout is waiting for approval',
+      'PAYOUT_ERR_APPROVAL_PENDING',
+      {
+        uuid: entityUuid,
+        waitingLevel,
+        label: settings.layers[waitingLevel - 1]?.label ?? null,
+      }
+    );
+  }
+
+  async isBlocked(
+    entityType: 'PAYOUT',
+    entityUuid: string
+  ): Promise<boolean> {
+    try {
+      await this.assertRunnable(entityType, entityUuid);
+      return false;
+    } catch (error) {
+      this.logger.warn(
+        `${entityType} ${entityUuid} is not cleared to run: ${
+          (error as { message?: string })?.message ?? error
+        }`
+      );
+      return true;
+    }
   }
 
   async findLive(
@@ -409,11 +469,7 @@ export class ApprovalsService implements OnApplicationBootstrap {
     const payout = await this.prisma.payouts.findUnique({
       where: { uuid: entityUuid },
     });
-    const extras = (payout?.extras ?? {}) as {
-      cancelledBy?: string;
-      rejectedBy?: string;
-    };
-    return !!payout && !extras.cancelledBy && !extras.rejectedBy;
+    return !!payout && !isPayoutClosed(payout.extras);
   }
 
   async closeRequest(request: ApprovalRequest, why: string): Promise<void> {
@@ -424,6 +480,59 @@ export class ApprovalsService implements OnApplicationBootstrap {
     this.logger.warn(
       `Closed approval request ${request.uuid} (${request.entityType} ${request.entityUuid}): ${why}`
     );
+  }
+
+  private async backfillPayouts(): Promise<number> {
+    const payouts = await this.prisma.payouts.findMany({
+      where: { beneficiaryRedeem: { none: {} } },
+      select: {
+        uuid: true,
+        type: true,
+        status: true,
+        extras: true,
+        payoutProcessorId: true,
+      },
+    });
+    const notRun = payouts.filter((payout) => {
+      if (payout.payoutProcessorId === 'manual-bank-transfer') return false;
+      if (isPayoutClosed(payout.extras)) return false;
+      if (payout.type === 'FSP') {
+        const extras = (payout.extras ?? {}) as { payoutTriggeredAt?: string };
+        return !extras.payoutTriggeredAt && payout.status !== 'COMPLETED';
+      }
+      return payout.status === null || payout.status === 'NOT_STARTED';
+    });
+    if (!notRun.length) return 0;
+
+    const covered = await this.prisma.approvalRequest.findMany({
+      where: {
+        entityType: 'PAYOUT',
+        entityUuid: { in: notRun.map((payout) => payout.uuid) },
+      },
+      select: { entityUuid: true },
+    });
+    const hasRequest = new Set(covered.map((request) => request.entityUuid));
+
+    let backfilled = 0;
+    for (const payout of notRun) {
+      if (hasRequest.has(payout.uuid)) continue;
+      try {
+        await this.prisma.approvalRequest.create({
+          data: { entityType: 'PAYOUT', entityUuid: payout.uuid },
+        });
+        backfilled++;
+        this.logger.log(
+          `Payout ${payout.uuid} was created while approval was off and has not run; it now waits for approval`
+        );
+      } catch (error) {
+        this.logger.warn(
+          `Could not back-fill an approval request for payout ${payout.uuid}: ${
+            (error as Error)?.message ?? error
+          }`
+        );
+      }
+    }
+    return backfilled;
   }
 
   private eventOf(request: ApprovalRequest): ApprovalEvent {

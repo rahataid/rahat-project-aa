@@ -72,7 +72,7 @@ describe('ApprovalsService', () => {
       },
       payouts: {
         findUnique: jest.fn().mockResolvedValue({ uuid: 'pay-1', extras: {} }),
-        findMany: jest.fn(),
+        findMany: jest.fn().mockResolvedValue([]),
       },
     };
     prisma.$transaction = jest.fn(async (fn: any) => fn(prisma));
@@ -732,7 +732,7 @@ describe('ApprovalsService', () => {
         3,
         LAYERS[2]
       );
-      expect(result).toEqual({ approved: 0, reopened: 1, closed: 0 });
+      expect(result).toEqual({ approved: 0, reopened: 1, closed: 0 , backfilled: 0 });
     });
 
     it('approves and emits completed when a layer is removed', async () => {
@@ -751,7 +751,7 @@ describe('ApprovalsService', () => {
         entityType: 'DISBURSEMENT',
         entityUuid: 'res-1',
       });
-      expect(result).toEqual({ approved: 1, reopened: 0, closed: 0 });
+      expect(result).toEqual({ approved: 1, reopened: 0, closed: 0 , backfilled: 0 });
     });
 
     it('releases only the waiting items of a type that was switched off', async () => {
@@ -793,7 +793,7 @@ describe('ApprovalsService', () => {
 
       const result = await service.reevaluateAll({ reemitApproved: false });
 
-      expect(result).toEqual({ approved: 0, reopened: 0, closed: 0 });
+      expect(result).toEqual({ approved: 0, reopened: 0, closed: 0 , backfilled: 0 });
       expect(prisma.approvalRequest.updateMany).not.toHaveBeenCalled();
       expect(events.emit).not.toHaveBeenCalled();
     });
@@ -808,7 +808,7 @@ describe('ApprovalsService', () => {
         where: { id: 11, status: 'PENDING' },
         data: { status: 'REJECTED', rejectedAt: expect.any(Date) },
       });
-      expect(result).toEqual({ approved: 0, reopened: 0, closed: 1 });
+      expect(result).toEqual({ approved: 0, reopened: 0, closed: 1 , backfilled: 0 });
     });
 
     it('re-emits completed for approved, not-started items at boot only', async () => {
@@ -829,7 +829,7 @@ describe('ApprovalsService', () => {
     it('re-checks without re-emitting when the settings change', async () => {
       const spy = jest
         .spyOn(service, 'reevaluateAll')
-        .mockResolvedValue({ approved: 0, reopened: 0, closed: 0 });
+        .mockResolvedValue({ approved: 0, reopened: 0, closed: 0 , backfilled: 0 });
 
       await service.onSettingsChanged();
 
@@ -843,7 +843,7 @@ describe('ApprovalsService', () => {
       );
       const spy = jest
         .spyOn(service, 'reevaluateAll')
-        .mockResolvedValue({ approved: 0, reopened: 0, closed: 0 });
+        .mockResolvedValue({ approved: 0, reopened: 0, closed: 0 , backfilled: 0 });
 
       expect(service.onApplicationBootstrap()).toBeUndefined();
       await new Promise((resolve) => setImmediate(resolve));
@@ -852,6 +852,177 @@ describe('ApprovalsService', () => {
       markReady();
       await new Promise((resolve) => setImmediate(resolve));
       expect(spy).toHaveBeenCalledWith({ reemitApproved: true });
+    });
+  });
+
+  describe('payout back-fill', () => {
+    const payoutRow = (uuid: string, overrides: Record<string, unknown> = {}) => ({
+      uuid,
+      type: 'VENDOR',
+      status: 'NOT_STARTED',
+      extras: null,
+      payoutProcessorId: null,
+      ...overrides,
+    });
+
+    it('back-fills payouts that have not run when payouts are switched on', async () => {
+      prisma.approvalRequest.findMany
+        .mockResolvedValueOnce([])
+        .mockResolvedValueOnce([{ entityUuid: 'pay-covered' }]);
+      prisma.payouts.findMany.mockResolvedValue([
+        payoutRow('pay-vendor'),
+        payoutRow('pay-fsp', {
+          type: 'FSP',
+          status: 'PENDING',
+          payoutProcessorId: 'khalti',
+        }),
+        payoutRow('pay-manual', {
+          type: 'FSP',
+          payoutProcessorId: 'manual-bank-transfer',
+        }),
+        payoutRow('pay-cancelled', { extras: { cancelledBy: 'ops@x.org' } }),
+        payoutRow('pay-triggered', {
+          type: 'FSP',
+          status: 'PENDING',
+          payoutProcessorId: 'khalti',
+          extras: { payoutTriggeredAt: '2026-12-01T00:00:00.000Z' },
+        }),
+        payoutRow('pay-started', { status: 'PENDING' }),
+        payoutRow('pay-covered'),
+      ]);
+      prisma.approvalRequest.create.mockResolvedValue(pendingRequest());
+
+      const result = await service.reevaluateAll({ reemitApproved: false });
+
+      expect(prisma.payouts.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({ where: { beneficiaryRedeem: { none: {} } } })
+      );
+      expect(prisma.approvalRequest.create.mock.calls).toEqual([
+        [{ data: { entityType: 'PAYOUT', entityUuid: 'pay-vendor' } }],
+        [{ data: { entityType: 'PAYOUT', entityUuid: 'pay-fsp' } }],
+      ]);
+      expect(result.backfilled).toBe(2);
+    });
+
+    it('does not back-fill while payouts are off', async () => {
+      settings.getPublic.mockResolvedValue(
+        settingsWith(2, { DISBURSEMENT: true, PAYOUT: false })
+      );
+      prisma.approvalRequest.findMany.mockResolvedValue([]);
+
+      await service.reevaluateAll({ reemitApproved: false });
+
+      expect(prisma.payouts.findMany).not.toHaveBeenCalled();
+    });
+
+    it('keeps back-filling the rest when one payout fails', async () => {
+      prisma.approvalRequest.findMany.mockResolvedValue([]);
+      prisma.payouts.findMany.mockResolvedValue([
+        payoutRow('pay-a'),
+        payoutRow('pay-b'),
+      ]);
+      prisma.approvalRequest.create
+        .mockRejectedValueOnce(
+          new Prisma.PrismaClientKnownRequestError('dup', {
+            code: 'P2002',
+            clientVersion: 'x',
+          })
+        )
+        .mockResolvedValueOnce(pendingRequest());
+
+      const result = await service.reevaluateAll({ reemitApproved: false });
+
+      expect(result.backfilled).toBe(1);
+    });
+  });
+
+  describe('payout run checks', () => {
+    const payoutRequest = (overrides: Record<string, unknown> = {}) =>
+      pendingRequest({
+        entityType: 'PAYOUT',
+        entityUuid: 'pay-1',
+        ...overrides,
+      });
+
+    it('lets a payout with no approval request run', async () => {
+      prisma.approvalRequest.findFirst.mockResolvedValue(null);
+
+      await expect(
+        service.assertRunnable('PAYOUT', 'pay-1')
+      ).resolves.toBeUndefined();
+      await expect(service.isBlocked('PAYOUT', 'pay-1')).resolves.toBe(false);
+    });
+
+    it('blocks a pending payout and names the waiting layer', async () => {
+      prisma.approvalRequest.findFirst.mockResolvedValue(
+        payoutRequest({ approvedLevels: 1 })
+      );
+
+      await expect(
+        service.assertRunnable('PAYOUT', 'pay-1')
+      ).rejects.toMatchObject({
+        error: expect.objectContaining({
+          code: 'PAYOUT_ERR_APPROVAL_PENDING',
+          params: { uuid: 'pay-1', waitingLevel: 2, label: 'Finance review' },
+        }),
+      });
+      await expect(service.isBlocked('PAYOUT', 'pay-1')).resolves.toBe(true);
+    });
+
+    it('blocks an approved payout when a layer was added since', async () => {
+      settings.getPublic.mockResolvedValue(settingsWith(3));
+      prisma.approvalRequest.findFirst.mockResolvedValue(
+        payoutRequest({ status: 'APPROVED', approvedLevels: 2 })
+      );
+
+      await expect(
+        service.assertRunnable('PAYOUT', 'pay-1')
+      ).rejects.toMatchObject(errorCode('PAYOUT_ERR_APPROVAL_PENDING'));
+    });
+
+    it('lets an approved payout run', async () => {
+      prisma.approvalRequest.findFirst.mockResolvedValue(
+        payoutRequest({ status: 'APPROVED', approvedLevels: 2 })
+      );
+
+      await expect(
+        service.assertRunnable('PAYOUT', 'pay-1')
+      ).resolves.toBeUndefined();
+    });
+
+    it('lets a started payout run even after a layer is added', async () => {
+      settings.getPublic.mockResolvedValue(settingsWith(3));
+      prisma.approvalRequest.findFirst.mockResolvedValue(
+        payoutRequest({
+          status: 'APPROVED',
+          approvedLevels: 2,
+          executedAt: new Date(),
+        })
+      );
+
+      await expect(
+        service.assertRunnable('PAYOUT', 'pay-1')
+      ).resolves.toBeUndefined();
+    });
+
+    it('blocks a rejected payout', async () => {
+      prisma.approvalRequest.findFirst
+        .mockResolvedValueOnce(null)
+        .mockResolvedValueOnce(payoutRequest({ status: 'REJECTED' }));
+
+      await expect(
+        service.assertRunnable('PAYOUT', 'pay-1')
+      ).rejects.toMatchObject(errorCode('PAYOUT_ERR_APPROVAL_REJECTED'));
+    });
+
+    it('treats malformed settings as blocked', async () => {
+      settings.getPublic.mockResolvedValue({ value: { layers: 'oops' } });
+      prisma.approvalRequest.findFirst.mockResolvedValue(payoutRequest());
+
+      await expect(service.isBlocked('PAYOUT', 'pay-1')).resolves.toBe(true);
+      await expect(
+        service.assertRunnable('PAYOUT', 'pay-1')
+      ).rejects.toMatchObject(errorCode('APPROVAL_ERR_INVALID_SETTINGS'));
     });
   });
 });

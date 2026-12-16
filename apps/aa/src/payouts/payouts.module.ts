@@ -13,6 +13,7 @@ import { BeneficiaryModule } from '../beneficiary/beneficiary.module';
 import { StellarTransferModule } from '../stellar-transfer/stellar-transfer.module';
 import { OtpModule } from '../otp/otp.module';
 import { MicroserviceAuthModule } from '@rumsan/user';
+import { ApprovalsModule } from '../approvals/approvals.module';
 
 @Module({
   imports: [
@@ -54,6 +55,7 @@ import { MicroserviceAuthModule } from '@rumsan/user';
       name: BQUEUE.BATCH_TRANSFER,
     }),
     MicroserviceAuthModule,
+    ApprovalsModule,
   ],
   controllers: [PayoutsController],
   providers: [PayoutsService, AppService, OfframpService],

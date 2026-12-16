@@ -9,6 +9,10 @@ const ITEM_NAME: Record<ApprovalRequest['entityType'], string> = {
   DISBURSEMENT: 'Disbursement',
 };
 
+const EMAILED_TYPES: ReadonlySet<ApprovalRequest['entityType']> = new Set([
+  'DISBURSEMENT',
+]);
+
 const escapeHtml = (text: string): string =>
   text
     .replace(/&/g, '&amp;')
@@ -70,7 +74,7 @@ export class ApprovalNotifier {
     html: string,
     request: ApprovalRequest
   ): Promise<void> {
-    if (!addresses.length) return;
+    if (!addresses.length || !EMAILED_TYPES.has(request.entityType)) return;
     try {
       const transport = await this.commsService.getEmailTransportId();
       await this.commsService.broadcast.create({
