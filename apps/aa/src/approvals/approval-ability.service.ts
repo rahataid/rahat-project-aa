@@ -6,7 +6,14 @@ import {
   MS_AUTH_JOBS,
 } from '@rumsan/user/ability/ms-rpc-auth';
 import { firstValueFrom } from 'rxjs';
-import { APPROVAL_SUBJECT, approvalAction } from './approval-settings';
+import { ACTIONS, SUBJECTS } from '../common/ability.constants';
+import {
+  APPROVAL_SUBJECT,
+  APPROVE_ACTION,
+  ApprovalLayer,
+} from './approval-settings';
+
+const GET_USER_ROLES = 'auth.get_user_roles';
 
 @Injectable()
 export class ApprovalAbilityService {
@@ -41,24 +48,66 @@ export class ApprovalAbilityService {
     }
   }
 
+  async rolesOf(userId: number, appId: string): Promise<string[]> {
+    try {
+      const result = await firstValueFrom(
+        this.authClient.send(
+          { cmd: GET_USER_ROLES },
+          { userId, projectId: appId }
+        )
+      );
+      return Array.isArray(result?.roles) ? result.roles : [];
+    } catch (error) {
+      this.logger.warn(
+        `Role lookup failed for user ${userId}: ${
+          (error as Error)?.message ?? error
+        }`
+      );
+      return [];
+    }
+  }
+
+  async isLayerApprover(input: {
+    userId: number;
+    appId: string;
+    entityType: ApprovalEntityType;
+    layer: ApprovalLayer;
+  }): Promise<boolean> {
+    const { userId, appId, entityType, layer } = input;
+    if (
+      await this.can({
+        userId,
+        appId,
+        action: ACTIONS.MANAGE,
+        subject: SUBJECTS.ALL,
+      })
+    ) {
+      return true;
+    }
+    const permitted = await this.can({
+      userId,
+      appId,
+      action: APPROVE_ACTION,
+      subject: APPROVAL_SUBJECT[entityType],
+    });
+    if (!permitted) return false;
+    const wanted = layer.role.trim().toLowerCase();
+    const roles = await this.rolesOf(userId, appId);
+    return roles.some((role) => role.trim().toLowerCase() === wanted);
+  }
+
   async assertCanSign(input: {
     userId: number;
     appId: string;
     level: number;
     entityType: ApprovalEntityType;
+    layer: ApprovalLayer;
   }): Promise<void> {
-    const permission = approvalAction(input.level);
-    const allowed = await this.can({
-      userId: input.userId,
-      appId: input.appId,
-      action: permission,
-      subject: APPROVAL_SUBJECT[input.entityType],
-    });
-    if (!allowed) {
+    if (!(await this.isLayerApprover(input))) {
       throw new RpcException({
-        message: `You do not have permission to sign approval layer ${input.level}`,
+        message: `Only ${input.layer.role} can sign approval layer ${input.level}`,
         code: 'APPROVAL_ERR_NOT_AUTHORIZED',
-        params: { level: input.level, permission },
+        params: { level: input.level, role: input.layer.role },
       });
     }
   }

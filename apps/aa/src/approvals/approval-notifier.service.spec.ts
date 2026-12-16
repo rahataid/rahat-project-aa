@@ -33,6 +33,7 @@ describe('ApprovalNotifier', () => {
   it("emails the layer's addresses with the layer label in the subject", async () => {
     await notifier.notifyLayer(request(), 2, {
       label: 'Finance review',
+      role: 'Reviewer',
       notifyEmails: ['finance@example.org', 'cfo@example.org'],
     });
 
@@ -48,6 +49,7 @@ describe('ApprovalNotifier', () => {
   it('skips when a layer has no emails', async () => {
     await notifier.notifyLayer(request(), 1, {
       label: 'Program review',
+      role: 'Reviewer',
       notifyEmails: [],
     });
 
@@ -58,6 +60,7 @@ describe('ApprovalNotifier', () => {
   it('escapes the layer label in the email body', async () => {
     await notifier.notifyLayer(request(), 1, {
       label: '<b>Review</b>',
+      role: 'Reviewer',
       notifyEmails: ['po@example.org'],
     });
 
@@ -101,6 +104,7 @@ describe('ApprovalNotifier', () => {
 
     await notifier.notifyLayer(payout, 1, {
       label: 'Program review',
+      role: 'Reviewer',
       notifyEmails: ['program@example.org'],
     });
     await notifier.notifyRequester(payout, 'APPROVED');
@@ -119,6 +123,7 @@ describe('ApprovalNotifier', () => {
     await expect(
       notifier.notifyLayer(request(), 1, {
         label: 'Program review',
+        role: 'Reviewer',
         notifyEmails: ['po@example.org'],
       })
     ).resolves.toBeUndefined();

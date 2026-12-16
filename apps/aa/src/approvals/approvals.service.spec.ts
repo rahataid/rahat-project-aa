@@ -11,9 +11,9 @@ import { ApprovalNotifier } from './approval-notifier.service';
 import { ApprovalsService } from './approvals.service';
 
 const LAYERS = [
-  { label: 'Program review', notifyEmails: ['po@example.org'] },
-  { label: 'Finance review', notifyEmails: ['finance@example.org'] },
-  { label: 'Director sign-off', notifyEmails: [] },
+  { label: 'Program review', role: 'Program Reviewer', notifyEmails: ['po@example.org'] },
+  { label: 'Finance review', role: 'Finance Reviewer', notifyEmails: ['finance@example.org'] },
+  { label: 'Director sign-off', role: 'Director', notifyEmails: [] },
 ];
 
 const settingsWith = (
@@ -47,7 +47,11 @@ const errorCode = (code: string) => ({
 describe('ApprovalsService', () => {
   let prisma: any;
   let settings: { getPublic: jest.Mock };
-  let ability: { assertCanSign: jest.Mock; can: jest.Mock };
+  let ability: {
+    assertCanSign: jest.Mock;
+    can: jest.Mock;
+    isLayerApprover: jest.Mock;
+  };
   let notifier: { notifyLayer: jest.Mock; notifyRequester: jest.Mock };
   let events: { emit: jest.Mock };
   let readiness: { waitUntilReady: jest.Mock };
@@ -80,6 +84,7 @@ describe('ApprovalsService', () => {
     ability = {
       assertCanSign: jest.fn().mockResolvedValue(undefined),
       can: jest.fn().mockResolvedValue(true),
+      isLayerApprover: jest.fn().mockResolvedValue(true),
     };
     notifier = {
       notifyLayer: jest.fn().mockResolvedValue(undefined),
@@ -225,6 +230,7 @@ describe('ApprovalsService', () => {
         appId: 'project-1',
         level: 2,
         entityType: 'DISBURSEMENT',
+        layer: LAYERS[1],
       });
     });
 
@@ -265,7 +271,7 @@ describe('ApprovalsService', () => {
           approvalRequestId: 11,
           level: 1,
           label: 'Program review',
-          permission: 'approve_level_1',
+          permission: 'approve',
           verdict: 'APPROVED',
           note: 'Looks right',
           decidedById: 2,
@@ -718,6 +724,78 @@ describe('ApprovalsService', () => {
           status: { not: 'REJECTED' },
         },
         include: { decisions: { orderBy: { level: 'asc' } } },
+      });
+    });
+
+    describe('viewer', () => {
+      const view = async (
+        request: Record<string, unknown>,
+        user: { id: number; name: string; email: string } = approver
+      ) => {
+        prisma.approvalRequest.findUnique.mockResolvedValue(request);
+        prisma.beneficiaryGroupTokens.findMany.mockResolvedValue([]);
+        const result = await service.get({
+          uuid: 'req-1',
+          user,
+          appId: 'project-1',
+        } as any);
+        return result.viewer;
+      };
+
+      it("get returns canSign for the waiting layer's approver", async () => {
+        await expect(view(pendingRequest())).resolves.toEqual({
+          canSign: true,
+          isLayerApprover: true,
+        });
+        expect(ability.isLayerApprover).toHaveBeenCalledWith({
+          userId: 2,
+          appId: 'project-1',
+          entityType: 'DISBURSEMENT',
+          layer: LAYERS[0],
+        });
+      });
+
+      it('someone outside the layer gets neither', async () => {
+        ability.isLayerApprover.mockResolvedValue(false);
+
+        await expect(view(pendingRequest())).resolves.toEqual({
+          canSign: false,
+          isLayerApprover: false,
+        });
+      });
+
+      it('admin requester sees isLayerApprover but not canSign', async () => {
+        const requester = { id: 1, name: 'Asha', email: 'asha@example.org' };
+
+        await expect(view(pendingRequest(), requester)).resolves.toEqual({
+          canSign: false,
+          isLayerApprover: true,
+        });
+      });
+
+      it('already signed sees isLayerApprover but not canSign', async () => {
+        const request = pendingRequest({
+          approvedLevels: 1,
+          decisions: [{ level: 1, decidedById: 2 }],
+        });
+
+        await expect(view(request)).resolves.toEqual({
+          canSign: false,
+          isLayerApprover: true,
+        });
+        expect(ability.isLayerApprover).toHaveBeenCalledWith(
+          expect.objectContaining({ layer: LAYERS[1] })
+        );
+      });
+
+      it('no viewer rights once the request is not pending', async () => {
+        const request = pendingRequest({ status: 'APPROVED', approvedLevels: 2 });
+
+        await expect(view(request)).resolves.toEqual({
+          canSign: false,
+          isLayerApprover: false,
+        });
+        expect(ability.isLayerApprover).not.toHaveBeenCalled();
       });
     });
 

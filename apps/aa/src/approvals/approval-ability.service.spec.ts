@@ -12,14 +12,14 @@ describe('ApprovalAbilityService', () => {
     const allowed = await build(send).can({
       userId: 7,
       appId: 'p1',
-      action: 'approve_level_2',
+      action: 'approve',
       subject: 'Payout',
     });
 
     expect(allowed).toBe(true);
     expect(send).toHaveBeenCalledWith(
       { cmd: 'auth.check_ability' },
-      { userId: 7, projectId: 'p1', action: 'approve_level_2', subject: 'Payout' }
+      { userId: 7, projectId: 'p1', action: 'approve', subject: 'Payout' }
     );
   });
 
@@ -41,39 +41,119 @@ describe('ApprovalAbilityService', () => {
     ).resolves.toBe(false);
   });
 
-  it('assertCanSign checks the layer permission on the item subject', async () => {
-    const send = jest.fn().mockReturnValue(of({ allowed: true }));
-
-    await build(send).assertCanSign({
-      userId: 7,
-      appId: 'p1',
-      level: 3,
-      entityType: 'DISBURSEMENT',
-    });
-
-    expect(send).toHaveBeenCalledWith(expect.anything(), {
-      userId: 7,
-      projectId: 'p1',
-      action: 'approve_level_3',
-      subject: 'Fund Management',
-    });
-  });
-
-  it('assertCanSign rejects without the layer permission', async () => {
-    const send = jest.fn().mockReturnValue(of({ allowed: false }));
-
-    await expect(
-      build(send).assertCanSign({
+  describe('who may sign a layer', () => {
+    const layer = (role: string) => ({ label: 'Program review', role, notifyEmails: [] });
+    const auth = ({
+      allow = [],
+      roles = [],
+      rolesError = false,
+    }: { allow?: string[]; roles?: string[]; rolesError?: boolean }) =>
+      jest.fn((pattern: { cmd: string }, payload: Record<string, unknown>) => {
+        if (pattern.cmd === 'auth.get_user_roles') {
+          return rolesError
+            ? throwError(() => new Error('auth service down'))
+            : of({ roles });
+        }
+        return of({
+          allowed: allow.includes(`${payload.action}:${payload.subject}`),
+        });
+      });
+    const ask = (send: jest.Mock, role = 'Program Reviewer') =>
+      build(send).isLayerApprover({
         userId: 7,
         appId: 'p1',
-        level: 2,
-        entityType: 'PAYOUT',
-      })
-    ).rejects.toMatchObject({
-      error: expect.objectContaining({
-        code: 'APPROVAL_ERR_NOT_AUTHORIZED',
-        params: { level: 2, permission: 'approve_level_2' },
-      }),
+        entityType: 'DISBURSEMENT',
+        layer: layer(role),
+      });
+
+    it('admin signs any layer', async () => {
+      const send = auth({ allow: ['manage:all'] });
+
+      await expect(ask(send, 'Finance Reviewer')).resolves.toBe(true);
+      expect(send).not.toHaveBeenCalledWith(
+        { cmd: 'auth.get_user_roles' },
+        expect.anything()
+      );
+    });
+
+    it('approve plus the layer role signs', async () => {
+      const send = auth({
+        allow: ['approve:Fund Management'],
+        roles: ['User', 'Program Reviewer'],
+      });
+
+      await expect(ask(send)).resolves.toBe(true);
+      expect(send).toHaveBeenCalledWith(
+        { cmd: 'auth.get_user_roles' },
+        { userId: 7, projectId: 'p1' }
+      );
+    });
+
+    it('approve without the role does not', async () => {
+      const send = auth({
+        allow: ['approve:Fund Management'],
+        roles: ['Finance Reviewer'],
+      });
+
+      await expect(ask(send)).resolves.toBe(false);
+    });
+
+    it('the role without approve does not', async () => {
+      const send = auth({ roles: ['Program Reviewer'] });
+
+      await expect(ask(send)).resolves.toBe(false);
+    });
+
+    it('matches the layer role ignoring case and spaces', async () => {
+      const send = auth({
+        allow: ['approve:Fund Management'],
+        roles: ['Program Reviewer'],
+      });
+
+      await expect(ask(send, ' program reviewer ')).resolves.toBe(true);
+    });
+
+    it('treats a failed role lookup as no roles', async () => {
+      const send = auth({ allow: ['approve:Fund Management'], rolesError: true });
+
+      await expect(build(send).rolesOf(7, 'p1')).resolves.toEqual([]);
+      await expect(ask(send)).resolves.toBe(false);
+    });
+
+    it('assertCanSign passes a layer approver', async () => {
+      const send = auth({
+        allow: ['approve:Payout'],
+        roles: ['Finance Reviewer'],
+      });
+
+      await expect(
+        build(send).assertCanSign({
+          userId: 7,
+          appId: 'p1',
+          level: 2,
+          entityType: 'PAYOUT',
+          layer: layer('Finance Reviewer'),
+        })
+      ).resolves.toBeUndefined();
+    });
+
+    it('assertCanSign rejects someone outside the layer role', async () => {
+      const send = auth({ allow: ['approve:Payout'], roles: ['Program Reviewer'] });
+
+      await expect(
+        build(send).assertCanSign({
+          userId: 7,
+          appId: 'p1',
+          level: 2,
+          entityType: 'PAYOUT',
+          layer: layer('Finance Reviewer'),
+        })
+      ).rejects.toMatchObject({
+        error: expect.objectContaining({
+          code: 'APPROVAL_ERR_NOT_AUTHORIZED',
+          params: { level: 2, role: 'Finance Reviewer' },
+        }),
+      });
     });
   });
 });

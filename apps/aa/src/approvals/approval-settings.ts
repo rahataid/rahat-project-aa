@@ -8,6 +8,7 @@ export const APPROVAL_FLOW_SETTINGS = 'APPROVAL_FLOW_SETTINGS';
 
 export interface ApprovalLayer {
   label: string;
+  role: string;
   notifyEmails: string[];
 }
 
@@ -21,8 +22,7 @@ export const APPROVAL_SUBJECT: Record<ApprovalEntityType, string> = {
   DISBURSEMENT: SUBJECTS.FUND_MANAGEMENT,
 };
 
-export const approvalAction = (level: number): string =>
-  `approve_level_${level}`;
+export const APPROVE_ACTION = 'approve';
 
 export const effectiveLayerCount = (
   settings: ApprovalFlowSettings,
@@ -43,9 +43,12 @@ const isPlainObject = (value: unknown): value is Record<string, unknown> =>
 
 const parseLayer = (raw: unknown, index: number): ApprovalLayer => {
   if (!isPlainObject(raw)) return invalid(`layer ${index + 1} is not an object`);
-  const { label, notifyEmails = [] } = raw;
+  const { label, role, notifyEmails = [] } = raw;
   if (typeof label !== 'string' || !label.trim()) {
     return invalid(`layer ${index + 1} has no label`);
+  }
+  if (typeof role !== 'string' || !role.trim()) {
+    return invalid(`layer ${index + 1} has no role`);
   }
   if (!Array.isArray(notifyEmails)) {
     return invalid(`layer ${index + 1} notifyEmails is not a list`);
@@ -56,7 +59,7 @@ const parseLayer = (raw: unknown, index: number): ApprovalLayer => {
   if (bad !== undefined) {
     return invalid(`layer ${index + 1} has an invalid email: ${bad}`);
   }
-  return { label, notifyEmails: notifyEmails as string[] };
+  return { label, role, notifyEmails: notifyEmails as string[] };
 };
 
 export const parseApprovalFlowSettings = (

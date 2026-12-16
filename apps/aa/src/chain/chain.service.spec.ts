@@ -8,13 +8,13 @@ import { ChainService } from './chain.service';
 const approvalOn = {
   value: {
     enabledFor: { DISBURSEMENT: true },
-    layers: [{ label: 'Program review', notifyEmails: [] }],
+    layers: [{ label: 'Program review', role: 'Program Reviewer', notifyEmails: [] }],
   },
 };
 const approvalOff = {
   value: {
     enabledFor: { DISBURSEMENT: false },
-    layers: [{ label: 'Program review', notifyEmails: [] }],
+    layers: [{ label: 'Program review', role: 'Program Reviewer', notifyEmails: [] }],
   },
 };
 
@@ -293,8 +293,8 @@ describe('ChainService disbursement approval', () => {
         value: {
           enabledFor: { DISBURSEMENT: true },
           layers: [
-            { label: 'Program review', notifyEmails: [] },
-            { label: 'Finance review', notifyEmails: [] },
+            { label: 'Program review', role: 'Program Reviewer', notifyEmails: [] },
+            { label: 'Finance review', role: 'Finance Reviewer', notifyEmails: [] },
           ],
         },
       });

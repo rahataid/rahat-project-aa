@@ -22,7 +22,7 @@ import { isPayoutClosed } from '../utils/getBeneficiaryRedemStatus';
 import {
   APPROVAL_SUBJECT,
   ApprovalFlowSettings,
-  approvalAction,
+  APPROVE_ACTION,
   effectiveLayerCount,
   readApprovalFlowSettings,
 } from './approval-settings';
@@ -460,9 +460,11 @@ export class ApprovalsService implements OnApplicationBootstrap {
 
     const settings = await readApprovalFlowSettings(this.settingsService);
     const summaries = await this.summarise([request]);
+    const layerCount = effectiveLayerCount(settings, request.entityType);
     return {
       ...request,
-      layerCount: effectiveLayerCount(settings, request.entityType),
+      viewer: await this.viewerOf(request, settings, layerCount, dto.user, dto.appId),
+      layerCount,
       layers: settings.layers.map((layer, index) => ({
         level: index + 1,
         label: layer.label,
@@ -605,6 +607,30 @@ export class ApprovalsService implements OnApplicationBootstrap {
         settings.layers[request.approvedLevels]
       );
     }
+  }
+
+  private async viewerOf(
+    request: RequestWithDecisions,
+    settings: ApprovalFlowSettings,
+    layerCount: number,
+    user: ApprovalActor,
+    appId: string
+  ): Promise<{ canSign: boolean; isLayerApprover: boolean }> {
+    const level = request.approvedLevels + 1;
+    if (request.status !== 'PENDING' || level > layerCount) {
+      return { canSign: false, isLayerApprover: false };
+    }
+    const isLayerApprover = await this.ability.isLayerApprover({
+      userId: user.id,
+      appId,
+      entityType: request.entityType,
+      layer: settings.layers[level - 1],
+    });
+    const canSign =
+      isLayerApprover &&
+      request.requestedById !== user.id &&
+      !request.decisions.some((d) => d.decidedById === user.id);
+    return { canSign, isLayerApprover };
   }
 
   private requireCaller(user: ApprovalActor | undefined, appId: string) {
@@ -752,6 +778,7 @@ export class ApprovalsService implements OnApplicationBootstrap {
       appId,
       level,
       entityType: request.entityType,
+      layer: settings.layers[level - 1],
     });
 
     return { request, settings, level, layerCount };
@@ -789,7 +816,7 @@ export class ApprovalsService implements OnApplicationBootstrap {
             approvalRequestId: request.id,
             level,
             label: settings.layers[level - 1].label,
-            permission: approvalAction(level),
+            permission: APPROVE_ACTION,
             verdict,
             note,
             decidedById: user.id,

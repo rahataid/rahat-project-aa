@@ -1,7 +1,7 @@
 import { SettingsService } from '@rumsan/settings';
 import {
   APPROVAL_SUBJECT,
-  approvalAction,
+  APPROVE_ACTION,
   effectiveLayerCount,
   readApprovalFlowSettings,
 } from './approval-settings';
@@ -13,6 +13,7 @@ const settingsReturning = (value: unknown) =>
 
 const layer = (label: string, notifyEmails: string[] = []) => ({
   label,
+  role: `${label} role`,
   notifyEmails,
 });
 
@@ -66,11 +67,35 @@ describe('approval settings', () => {
     const s = await readApprovalFlowSettings(
       settingsReturning({
         enabledFor: { DISBURSEMENT: true },
-        layers: [{ label: 'Program review' }],
+        layers: [{ label: 'Program review', role: 'Program Reviewer' }],
       })
     );
 
     expect(s.layers[0].notifyEmails).toEqual([]);
+  });
+
+  it('keeps the layer role', async () => {
+    const s = await readApprovalFlowSettings(
+      settingsReturning({
+        enabledFor: { DISBURSEMENT: true },
+        layers: [{ label: 'A', role: 'Program Reviewer' }],
+      })
+    );
+
+    expect(s.layers[0].role).toBe('Program Reviewer');
+  });
+
+  it('rejects a layer with no role', async () => {
+    await expect(
+      readApprovalFlowSettings(
+        settingsReturning({ enabledFor: {}, layers: [{ label: 'A' }] })
+      )
+    ).rejects.toMatchObject({
+      error: expect.objectContaining({
+        code: 'APPROVAL_ERR_INVALID_SETTINGS',
+        params: { reason: 'layer 1 has no role' },
+      }),
+    });
   });
 
   it.each([
@@ -87,8 +112,8 @@ describe('approval settings', () => {
     });
   });
 
-  it('builds the layer permission name', () => {
-    expect(approvalAction(3)).toBe('approve_level_3');
+  it('uses one approve permission for every layer', () => {
+    expect(APPROVE_ACTION).toBe('approve');
   });
 
   it('maps each item type to its permission subject', () => {
