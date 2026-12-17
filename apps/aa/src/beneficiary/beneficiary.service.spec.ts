@@ -15,6 +15,7 @@ import { of } from 'rxjs';
 import { SseService } from '../sse/sse.service';
 import { PayoutsService } from '../payouts/payouts.service';
 import { QrPdfService } from './qr-pdf.service';
+import { ApprovalsService } from '../approvals/approvals.service';
 
 describe('BeneficiaryService', () => {
   let service: BeneficiaryService;
@@ -145,6 +146,10 @@ describe('BeneficiaryService', () => {
         {
           provide: QrPdfService,
           useValue: mockQrPdfService,
+        },
+        {
+          provide: ApprovalsService,
+          useValue: { createRequest: jest.fn(), notifyCreated: jest.fn() },
         },
       ],
     }).compile();

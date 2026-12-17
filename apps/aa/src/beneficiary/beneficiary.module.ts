@@ -15,11 +15,13 @@ import { PayoutsModule } from '../payouts/payouts.module';
 import { QrPdfService } from './qr-pdf.service';
 import { PdfGenerationProcessor } from '../processors/pdf-generation.processor';
 import { QueueModule } from '../queue/queue.module';
+import { ApprovalsModule } from '../approvals/approvals.module';
 
 @Module({
   imports: [
     forwardRef(() => PayoutsModule),
     QueueModule,
+    ApprovalsModule,
     PrismaModule,
     // StellarModule,
     SettingsModule,
