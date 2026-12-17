@@ -1073,7 +1073,13 @@ export class BeneficiaryService {
 
     const group = await this.getOneGroup(groupUuid as UUID);
     const wallets: string[] = (group.groupedBeneficiaries ?? [])
-      .map((d: any) => d?.Beneficiary?.walletAddress)
+      .map(
+        (d: any) =>
+          d?.Beneficiary?.walletAddressDetails?.find(
+            (w: { address: string; chainType: string }) =>
+              w.chainType?.toLowerCase() === 'stellar'
+          )?.address
+      )
       .filter(Boolean);
 
     const chain = this.moduleRef.get(StellarChainService, { strict: false });

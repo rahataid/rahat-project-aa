@@ -52,16 +52,25 @@ describe('BeneficiaryService skipOldPayoutForRemaining', () => {
       {},
       {},
       {},
+      {},
+      {},
       payoutService,
       {},
       {},
-      moduleRef
+      moduleRef,
+      {}
     );
     settings.getPublic.mockResolvedValue({ value: { type: 'stellar' } });
     jest.spyOn(service, 'getOneGroup').mockResolvedValue({
       name: 'G',
       groupedBeneficiaries: ['W1', 'W2', 'W3'].map((w) => ({
-        Beneficiary: { uuid: `b-${w}`, walletAddress: w },
+        Beneficiary: {
+          uuid: `b-${w}`,
+          walletAddressDetails: [
+            { address: `0xEVM-${w}`, chainType: 'evm' },
+            { address: w, chainType: 'stellar' },
+          ],
+        },
       })),
     });
     chain.queueReturnTokens.mockImplementation(async () => {
@@ -110,7 +119,9 @@ describe('BeneficiaryService skipOldPayoutForRemaining', () => {
     const wallets = Array.from({ length: 1000 }, (_, i) => `W${i}`);
     (service.getOneGroup as jest.Mock).mockResolvedValue({
       name: 'G',
-      groupedBeneficiaries: wallets.map((w) => ({ Beneficiary: { walletAddress: w } })),
+      groupedBeneficiaries: wallets.map((w) => ({
+        Beneficiary: { walletAddressDetails: [{ address: w, chainType: 'stellar' }] },
+      })),
     });
     prisma.beneficiaryGroupTokens.findMany.mockResolvedValue([
       {
