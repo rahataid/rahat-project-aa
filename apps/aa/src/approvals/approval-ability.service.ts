@@ -39,6 +39,7 @@ export class ApprovalAbilityService {
       );
       return result?.allowed === true;
     } catch (error) {
+      console.log({ error });
       this.logger.warn(
         `Ability check denied or failed for user ${userId} (${action} on ${subject}): ${
           (error as Error)?.message ?? error
