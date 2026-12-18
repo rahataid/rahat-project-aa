@@ -77,16 +77,7 @@ export class ApprovalAbilityService {
     layer: ApprovalLayer;
   }): Promise<boolean> {
     const { userId, appId, entityType, layer } = input;
-    if (
-      await this.can({
-        userId,
-        appId,
-        action: ACTIONS.MANAGE,
-        subject: SUBJECTS.ALL,
-      })
-    ) {
-      return true;
-    }
+    // Manage all covers approve, so a user denied approve is not an admin either.
     const permitted = await this.can({
       userId,
       appId,
@@ -96,7 +87,15 @@ export class ApprovalAbilityService {
     if (!permitted) return false;
     const wanted = layer.role.trim().toLowerCase();
     const roles = await this.rolesOf(userId, appId);
-    return roles.some((role) => role.trim().toLowerCase() === wanted);
+    if (roles.some((role) => role.trim().toLowerCase() === wanted)) {
+      return true;
+    }
+    return this.can({
+      userId,
+      appId,
+      action: ACTIONS.MANAGE,
+      subject: SUBJECTS.ALL,
+    });
   }
 
   async assertCanSign(input: {

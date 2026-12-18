@@ -66,14 +66,43 @@ describe('ApprovalAbilityService', () => {
         layer: layer(role),
       });
 
-    it('admin signs any layer', async () => {
-      const send = auth({ allow: ['manage:all'] });
+    const asked = (send: jest.Mock) =>
+      send.mock.calls.map(([pattern, payload]) =>
+        pattern.cmd === 'auth.get_user_roles'
+          ? 'roles'
+          : `${payload.action}:${payload.subject}`
+      );
+
+    it('a layer approver is confirmed without asking for manage all', async () => {
+      const send = auth({
+        allow: ['approve:Fund Management'],
+        roles: ['Program Reviewer'],
+      });
+
+      await expect(ask(send)).resolves.toBe(true);
+      expect(asked(send)).toEqual(['approve:Fund Management', 'roles']);
+    });
+
+    it('someone without approve is turned away after one check', async () => {
+      const send = auth({});
+
+      await expect(ask(send)).resolves.toBe(false);
+      expect(asked(send)).toEqual(['approve:Fund Management']);
+    });
+
+    it('admin signs any layer, asked only when the layer role does not match', async () => {
+      // Shared-auth treats manage all as covering approve too.
+      const send = auth({
+        allow: ['manage:all', 'approve:Fund Management'],
+        roles: ['Admin'],
+      });
 
       await expect(ask(send, 'Finance Reviewer')).resolves.toBe(true);
-      expect(send).not.toHaveBeenCalledWith(
-        { cmd: 'auth.get_user_roles' },
-        expect.anything()
-      );
+      expect(asked(send)).toEqual([
+        'approve:Fund Management',
+        'roles',
+        'manage:all',
+      ]);
     });
 
     it('approve plus the layer role signs', async () => {
