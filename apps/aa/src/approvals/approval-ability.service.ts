@@ -37,6 +37,8 @@ export class ApprovalAbilityService {
           { userId, projectId: appId, action, subject }
         )
       );
+      console.log('payload', MS_AUTH_JOBS.CHECK_ABILITY, action, subject);
+      console.log('result', result);
       return result?.allowed === true;
     } catch (error) {
       console.log({ error });

@@ -76,7 +76,9 @@ export type EntitySummary = {
 
 const paginate: PaginatorTypes.PaginateFunction = paginator({ perPage: 20 });
 
-const DECISIONS_IN_ORDER = { decisions: { orderBy: { level: 'asc' } } } as const;
+const DECISIONS_IN_ORDER = {
+  decisions: { orderBy: { level: 'asc' } },
+} as const;
 
 const fail = (message: string, code: string, params?: object): never => {
   throw new RpcException({ message, code, params });
@@ -146,7 +148,12 @@ export class ApprovalsService implements OnApplicationBootstrap {
 
     for (const request of requests) {
       try {
-        await this.reevaluateOne(request, settings, opts.reemitApproved, result);
+        await this.reevaluateOne(
+          request,
+          settings,
+          opts.reemitApproved,
+          result
+        );
       } catch (error) {
         this.logger.error(
           `Re-checking approval request ${request.uuid} failed: ${
@@ -209,8 +216,11 @@ export class ApprovalsService implements OnApplicationBootstrap {
   }
 
   async approve(dto: ApproveRequestDto): Promise<ApprovalRequest> {
-    const { request, settings, level, layerCount } =
-      await this.prepareDecision(dto.uuid, dto.user, dto.appId);
+    const { request, settings, level, layerCount } = await this.prepareDecision(
+      dto.uuid,
+      dto.user,
+      dto.appId
+    );
     const isFinal = level >= layerCount;
 
     const updated = await this.recordDecision(
@@ -241,11 +251,9 @@ export class ApprovalsService implements OnApplicationBootstrap {
   async reject(dto: RejectRequestDto): Promise<ApprovalRequest> {
     const reason = dto.reason?.trim();
     if (!reason) {
-      fail(
-        'A reason is required to reject',
-        'APPROVAL_ERR_REASON_REQUIRED',
-        { uuid: dto.uuid }
-      );
+      fail('A reason is required to reject', 'APPROVAL_ERR_REASON_REQUIRED', {
+        uuid: dto.uuid,
+      });
     }
     const { request, settings, level } = await this.prepareDecision(
       dto.uuid,
@@ -329,7 +337,10 @@ export class ApprovalsService implements OnApplicationBootstrap {
     );
   }
 
-  async assertRunnable(entityType: 'PAYOUT', entityUuid: string): Promise<void> {
+  async assertRunnable(
+    entityType: 'PAYOUT',
+    entityUuid: string
+  ): Promise<void> {
     const request = await this.findLive(entityType, entityUuid);
     if (!request || request.executedAt) return;
     if (request.status === 'REJECTED') {
@@ -345,21 +356,14 @@ export class ApprovalsService implements OnApplicationBootstrap {
       return;
     }
     const waitingLevel = request.approvedLevels + 1;
-    fail(
-      'This payout is waiting for approval',
-      'PAYOUT_ERR_APPROVAL_PENDING',
-      {
-        uuid: entityUuid,
-        waitingLevel,
-        label: settings.layers[waitingLevel - 1]?.label ?? null,
-      }
-    );
+    fail('This payout is waiting for approval', 'PAYOUT_ERR_APPROVAL_PENDING', {
+      uuid: entityUuid,
+      waitingLevel,
+      label: settings.layers[waitingLevel - 1]?.label ?? null,
+    });
   }
 
-  async isBlocked(
-    entityType: 'PAYOUT',
-    entityUuid: string
-  ): Promise<boolean> {
+  async isBlocked(entityType: 'PAYOUT', entityUuid: string): Promise<boolean> {
     try {
       await this.assertRunnable(entityType, entityUuid);
       return false;
@@ -393,8 +397,10 @@ export class ApprovalsService implements OnApplicationBootstrap {
     this.requireCaller(dto.user, dto.appId);
     const readable: ApprovalEntityType[] = [];
     for (const type of Object.values(ApprovalEntityType)) {
+      console.log('list');
       if (await this.canRead(dto.user, dto.appId, type)) readable.push(type);
     }
+
     const types = dto.entityType
       ? readable.filter((type) => type === dto.entityType)
       : readable;
@@ -463,7 +469,13 @@ export class ApprovalsService implements OnApplicationBootstrap {
     const layerCount = effectiveLayerCount(settings, request.entityType);
     return {
       ...request,
-      viewer: await this.viewerOf(request, settings, layerCount, dto.user, dto.appId),
+      viewer: await this.viewerOf(
+        request,
+        settings,
+        layerCount,
+        dto.user,
+        dto.appId
+      ),
       layerCount,
       layers: settings.layers.map((layer, index) => ({
         level: index + 1,
@@ -567,7 +579,10 @@ export class ApprovalsService implements OnApplicationBootstrap {
     result: ReevaluationResult
   ): Promise<void> {
     if (!(await this.isEntityOpen(request.entityType, request.entityUuid))) {
-      await this.closeRequest(request, 'the item no longer exists or is closed');
+      await this.closeRequest(
+        request,
+        'the item no longer exists or is closed'
+      );
       result.closed++;
       return;
     }
@@ -584,9 +599,15 @@ export class ApprovalsService implements OnApplicationBootstrap {
         this.logger.log(
           `Approval request ${request.uuid} (${request.entityType} ${request.entityUuid}) released by a settings change: ${request.approvedLevels} of ${layerCount} layers signed`
         );
-        this.eventEmitter.emit(EVENTS.APPROVAL.COMPLETED, this.eventOf(request));
+        this.eventEmitter.emit(
+          EVENTS.APPROVAL.COMPLETED,
+          this.eventOf(request)
+        );
       } else if (reemitApproved) {
-        this.eventEmitter.emit(EVENTS.APPROVAL.COMPLETED, this.eventOf(request));
+        this.eventEmitter.emit(
+          EVENTS.APPROVAL.COMPLETED,
+          this.eventOf(request)
+        );
       }
       return;
     }
@@ -740,7 +761,10 @@ export class ApprovalsService implements OnApplicationBootstrap {
       );
     }
     if (!(await this.isEntityOpen(request.entityType, request.entityUuid))) {
-      await this.closeRequest(request, 'the item no longer exists or is closed');
+      await this.closeRequest(
+        request,
+        'the item no longer exists or is closed'
+      );
       return fail(
         'The item this request was for no longer exists or is closed',
         'APPROVAL_ERR_NOT_PENDING',
