@@ -438,7 +438,6 @@ export class ApprovalsService implements OnApplicationBootstrap {
   }
 
   async get(dto: GetApprovalDto) {
-    console.log({ dto });
     this.requireCaller(dto.user, dto.appId);
     let request: RequestWithDecisions | null = null;
     if (dto.uuid) {
@@ -465,11 +464,8 @@ export class ApprovalsService implements OnApplicationBootstrap {
     }
 
     const settings = await readApprovalFlowSettings(this.settingsService);
-    console.log({ settings });
     const summaries = await this.summarise([request]);
-    console.log({ summaries });
     const layerCount = effectiveLayerCount(settings, request.entityType);
-    console.log({ layerCount });
     return {
       ...request,
       viewer: await this.viewerOf(
@@ -654,7 +650,6 @@ export class ApprovalsService implements OnApplicationBootstrap {
       isLayerApprover &&
       request.requestedById !== user.id &&
       !request.decisions.some((d) => d.decidedById === user.id);
-    console.log({ canSign, isLayerApprover });
     return { canSign, isLayerApprover };
   }
 
