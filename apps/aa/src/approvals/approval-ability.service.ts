@@ -31,14 +31,12 @@ export class ApprovalAbilityService {
   }): Promise<boolean> {
     const { userId, appId, action, subject } = input;
     try {
-      console.log('payload', MS_AUTH_JOBS.CHECK_ABILITY, action, subject);
       const result = await firstValueFrom(
         this.authClient.send(
           { cmd: MS_AUTH_JOBS.CHECK_ABILITY },
           { userId, projectId: appId, action, subject }
         )
       );
-      console.log('result', result);
       return result?.allowed === true;
     } catch (error) {
       console.log({ error });
@@ -84,10 +82,13 @@ export class ApprovalAbilityService {
       action: APPROVE_ACTION,
       subject: APPROVAL_SUBJECT[entityType],
     });
+    console.log({ permitted });
     if (!permitted) return false;
     const wanted = layer.role.trim().toLowerCase();
     const roles = await this.rolesOf(userId, appId);
+    console.log(userId, appId);
     if (roles.some((role) => role.trim().toLowerCase() === wanted)) {
+      console.log(wanted);
       return true;
     }
     return this.can({

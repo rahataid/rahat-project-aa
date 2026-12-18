@@ -397,11 +397,8 @@ export class ApprovalsService implements OnApplicationBootstrap {
     this.requireCaller(dto.user, dto.appId);
     const readable: ApprovalEntityType[] = [];
     for (const type of Object.values(ApprovalEntityType)) {
-      console.log('list');
       if (await this.canRead(dto.user, dto.appId, type)) readable.push(type);
     }
-
-    console.log({ readable });
 
     const types = dto.entityType
       ? readable.filter((type) => type === dto.entityType)
@@ -441,6 +438,7 @@ export class ApprovalsService implements OnApplicationBootstrap {
   }
 
   async get(dto: GetApprovalDto) {
+    console.log({ dto });
     this.requireCaller(dto.user, dto.appId);
     let request: RequestWithDecisions | null = null;
     if (dto.uuid) {
