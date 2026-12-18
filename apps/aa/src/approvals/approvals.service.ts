@@ -401,6 +401,8 @@ export class ApprovalsService implements OnApplicationBootstrap {
       if (await this.canRead(dto.user, dto.appId, type)) readable.push(type);
     }
 
+    console.log({ readable });
+
     const types = dto.entityType
       ? readable.filter((type) => type === dto.entityType)
       : readable;
@@ -457,7 +459,7 @@ export class ApprovalsService implements OnApplicationBootstrap {
       });
     }
     if (!(await this.canRead(dto.user, dto.appId, request.entityType))) {
-      fail(
+      return fail(
         'You do not have permission to view this approval',
         'APPROVAL_ERR_NOT_AUTHORIZED',
         { uuid: request.uuid }

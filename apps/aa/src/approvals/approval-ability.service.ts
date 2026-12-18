@@ -31,13 +31,13 @@ export class ApprovalAbilityService {
   }): Promise<boolean> {
     const { userId, appId, action, subject } = input;
     try {
+      console.log('payload', MS_AUTH_JOBS.CHECK_ABILITY, action, subject);
       const result = await firstValueFrom(
         this.authClient.send(
           { cmd: MS_AUTH_JOBS.CHECK_ABILITY },
           { userId, projectId: appId, action, subject }
         )
       );
-      console.log('payload', MS_AUTH_JOBS.CHECK_ABILITY, action, subject);
       console.log('result', result);
       return result?.allowed === true;
     } catch (error) {
