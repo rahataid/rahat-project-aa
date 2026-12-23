@@ -1654,7 +1654,7 @@ export class BeneficiaryService {
           select: {
             uuid: true,
             beneficiaryId: true,
-            beneficiary: { select: { walletAddress: true } },
+            beneficiary: { select: { walletAddress: true, extras: true } },
           },
         },
       },
