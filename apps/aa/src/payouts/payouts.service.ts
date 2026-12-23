@@ -534,7 +534,9 @@ export class PayoutsService {
         return;
       }
 
-      if (!(await this.approvalsService.claimExecution('PAYOUT', payout.uuid))) {
+      if (
+        !(await this.approvalsService.claimExecution('PAYOUT', payout.uuid))
+      ) {
         this.logger.log(
           `[onTokenDisbursed] payout ${payout.uuid} approved run already taken — skipping`
         );
@@ -1353,7 +1355,8 @@ export class PayoutsService {
       const approval = await this.approvalsService.findLive('PAYOUT', uuid);
       if (approval?.status === 'PENDING') {
         throw new RpcException({
-          message: 'A payout cannot be changed while it is waiting for approval',
+          message:
+            'A payout cannot be changed while it is waiting for approval',
           code: 'PAYOUT_ERR_APPROVAL_PENDING',
           params: { uuid },
         });
@@ -2818,6 +2821,7 @@ export class PayoutsService {
       const chainSettings = await this.settingService.getPublic(
         'CHAIN_SETTINGS'
       );
+      console.log({ chainSettings });
       if ((chainSettings?.value as any)?.type === 'stellar') {
         await this.completeStellarManualPayoutRedeems(
           matchedRows,
@@ -2844,6 +2848,7 @@ export class PayoutsService {
       transfers,
     };
 
+    console.log('moving to evm chain');
     const job = await this.batchTransferQueue.add(
       JOBS.BATCH_TRANSFER.PROCESS_MANUAL_PAYOUT_BATCH,
       batchTransferPayload,
@@ -2869,6 +2874,7 @@ export class PayoutsService {
     fieldOfficerAddress: string,
     tokenAmount: string
   ): Promise<void> {
+    console.log('stellar chain payout');
     // Guard 2: Stellar field officer must be G...56; amount must be positive int.
     if (
       typeof fieldOfficerAddress !== 'string' ||
