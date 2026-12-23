@@ -2821,7 +2821,6 @@ export class PayoutsService {
       const chainSettings = await this.settingService.getPublic(
         'CHAIN_SETTINGS'
       );
-      console.log({ chainSettings });
       if ((chainSettings?.value as any)?.type === 'stellar') {
         await this.completeStellarManualPayoutRedeems(
           matchedRows,
@@ -2848,7 +2847,6 @@ export class PayoutsService {
       transfers,
     };
 
-    console.log('moving to evm chain');
     const job = await this.batchTransferQueue.add(
       JOBS.BATCH_TRANSFER.PROCESS_MANUAL_PAYOUT_BATCH,
       batchTransferPayload,
@@ -2874,7 +2872,6 @@ export class PayoutsService {
     fieldOfficerAddress: string,
     tokenAmount: string
   ): Promise<void> {
-    console.log('stellar chain payout');
     // Guard 2: Stellar field officer must be G...56; amount must be positive int.
     if (
       typeof fieldOfficerAddress !== 'string' ||

@@ -86,7 +86,6 @@ export class ApprovalAbilityService {
     const wanted = layer.role.trim().toLowerCase();
     const roles = await this.rolesOf(userId, appId);
     if (roles.some((role) => role.trim().toLowerCase() === wanted)) {
-      console.log(wanted);
       return true;
     }
     return this.can({

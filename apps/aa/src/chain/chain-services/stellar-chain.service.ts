@@ -1953,8 +1953,6 @@ export class StellarChainService implements IChainService, OnModuleInit {
         .join(', ')}]`
     );
 
-    console.log({ ...candidates });
-
     if (!candidates.length) {
       this.logger.error('No active payout found for the group');
       throw new RpcException({
