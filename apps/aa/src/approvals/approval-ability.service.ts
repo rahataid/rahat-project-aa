@@ -31,6 +31,7 @@ export class ApprovalAbilityService {
   }): Promise<boolean> {
     const { userId, appId, action, subject } = input;
     try {
+      console.log('can', { userId, appId, action, subject });
       const result = await firstValueFrom(
         this.authClient.send(
           { cmd: MS_AUTH_JOBS.CHECK_ABILITY },

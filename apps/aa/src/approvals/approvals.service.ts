@@ -98,6 +98,7 @@ export class ApprovalsService implements OnApplicationBootstrap {
   ) {}
 
   onApplicationBootstrap(): void {
+    this.logger.log('onApplicationBootstrap: scheduling approval re-check');
     this.eventsReady
       .waitUntilReady()
       .then(() => this.reevaluateAll({ reemitApproved: true }))
@@ -110,6 +111,9 @@ export class ApprovalsService implements OnApplicationBootstrap {
 
   @OnEvent(EVENTS.APPROVAL.SETTINGS_CHANGED)
   async onSettingsChanged(): Promise<void> {
+    this.logger.log(
+      'onSettingsChanged: approval settings changed, re-checking'
+    );
     try {
       await this.reevaluateAll({ reemitApproved: false });
     } catch (error) {
@@ -124,6 +128,9 @@ export class ApprovalsService implements OnApplicationBootstrap {
   async reevaluateAll(opts: {
     reemitApproved: boolean;
   }): Promise<ReevaluationResult> {
+    this.logger.log(
+      `reevaluateAll: start (reemitApproved=${opts.reemitApproved})`
+    );
     const result: ReevaluationResult = {
       approved: 0,
       reopened: 0,
@@ -184,6 +191,7 @@ export class ApprovalsService implements OnApplicationBootstrap {
     input: CreateApprovalRequestInput,
     tx?: Prisma.TransactionClient
   ): Promise<ApprovalRequest | null> {
+    this.logger.log(`createRequest: ${input.entityType} ${input.entityUuid}`);
     const settings = await readApprovalFlowSettings(this.settingsService);
     if (effectiveLayerCount(settings, input.entityType) === 0) return null;
 
@@ -201,6 +209,7 @@ export class ApprovalsService implements OnApplicationBootstrap {
   }
 
   async notifyCreated(request: ApprovalRequest): Promise<void> {
+    this.logger.log(`notifyCreated: request ${request.uuid}`);
     try {
       const settings = await readApprovalFlowSettings(this.settingsService);
       const level = request.approvedLevels + 1;
@@ -216,6 +225,7 @@ export class ApprovalsService implements OnApplicationBootstrap {
   }
 
   async approve(dto: ApproveRequestDto): Promise<ApprovalRequest> {
+    this.logger.log(`approve: request ${dto.uuid} by user ${dto.user?.id}`);
     const { request, settings, level, layerCount } = await this.prepareDecision(
       dto.uuid,
       dto.user,
@@ -249,6 +259,7 @@ export class ApprovalsService implements OnApplicationBootstrap {
   }
 
   async reject(dto: RejectRequestDto): Promise<ApprovalRequest> {
+    this.logger.log(`reject: request ${dto.uuid} by user ${dto.user?.id}`);
     const reason = dto.reason?.trim();
     if (!reason) {
       fail('A reason is required to reject', 'APPROVAL_ERR_REASON_REQUIRED', {
@@ -284,6 +295,7 @@ export class ApprovalsService implements OnApplicationBootstrap {
     entityType: ApprovalEntityType,
     entityUuid: string
   ): Promise<boolean> {
+    this.logger.log(`claimExecution: ${entityType} ${entityUuid}`);
     const settings = await readApprovalFlowSettings(this.settingsService);
     const claim = await this.prisma.approvalRequest.updateMany({
       where: {
@@ -305,6 +317,7 @@ export class ApprovalsService implements OnApplicationBootstrap {
   async claimRerun(
     request: Pick<ApprovalRequest, 'uuid' | 'executedAt'>
   ): Promise<boolean> {
+    this.logger.log(`claimRerun: request ${request.uuid}`);
     const claim = await this.prisma.approvalRequest.updateMany({
       where: {
         uuid: request.uuid,
@@ -321,6 +334,7 @@ export class ApprovalsService implements OnApplicationBootstrap {
     entityUuid: string,
     error: unknown
   ): Promise<void> {
+    this.logger.log(`releaseExecution: ${entityType} ${entityUuid}`);
     await this.prisma.approvalRequest.updateMany({
       where: {
         entityType,
@@ -341,6 +355,7 @@ export class ApprovalsService implements OnApplicationBootstrap {
     entityType: 'PAYOUT',
     entityUuid: string
   ): Promise<void> {
+    this.logger.log(`assertRunnable: ${entityType} ${entityUuid}`);
     const request = await this.findLive(entityType, entityUuid);
     if (!request || request.executedAt) return;
     if (request.status === 'REJECTED') {
@@ -364,6 +379,7 @@ export class ApprovalsService implements OnApplicationBootstrap {
   }
 
   async isBlocked(entityType: 'PAYOUT', entityUuid: string): Promise<boolean> {
+    this.logger.log(`isBlocked: ${entityType} ${entityUuid}`);
     try {
       await this.assertRunnable(entityType, entityUuid);
       return false;
@@ -381,6 +397,7 @@ export class ApprovalsService implements OnApplicationBootstrap {
     entityType: ApprovalEntityType,
     entityUuid: string
   ): Promise<RequestWithDecisions | null> {
+    this.logger.log(`findLive: ${entityType} ${entityUuid}`);
     const live = await this.prisma.approvalRequest.findFirst({
       where: { entityType, entityUuid, status: { not: 'REJECTED' } },
       include: DECISIONS_IN_ORDER,
@@ -394,6 +411,9 @@ export class ApprovalsService implements OnApplicationBootstrap {
   }
 
   async list(dto: ListApprovalsDto) {
+    this.logger.log(
+      `list: user ${dto.user?.id}, entityType=${dto.entityType ?? 'ALL'}`
+    );
     this.requireCaller(dto.user, dto.appId);
     const readable: ApprovalEntityType[] = [];
     for (const type of Object.values(ApprovalEntityType)) {
@@ -438,6 +458,11 @@ export class ApprovalsService implements OnApplicationBootstrap {
   }
 
   async get(dto: GetApprovalDto) {
+    this.logger.log(
+      `get: uuid=${dto.uuid ?? '-'} entity=${dto.entityType ?? '-'} ${
+        dto.entityUuid ?? '-'
+      }`
+    );
     this.requireCaller(dto.user, dto.appId);
     let request: RequestWithDecisions | null = null;
     if (dto.uuid) {
@@ -488,6 +513,7 @@ export class ApprovalsService implements OnApplicationBootstrap {
     entityType: ApprovalEntityType,
     entityUuid: string
   ): Promise<boolean> {
+    this.logger.log(`isEntityOpen: ${entityType} ${entityUuid}`);
     if (entityType === 'DISBURSEMENT') {
       const reservation = await this.prisma.beneficiaryGroupTokens.findUnique({
         where: { uuid: entityUuid },
@@ -501,6 +527,7 @@ export class ApprovalsService implements OnApplicationBootstrap {
   }
 
   async closeRequest(request: ApprovalRequest, why: string): Promise<void> {
+    this.logger.log(`closeRequest: request ${request.uuid}`);
     await this.prisma.approvalRequest.updateMany({
       where: { id: request.id, status: request.status },
       data: { status: 'REJECTED', rejectedAt: new Date() },
@@ -511,6 +538,7 @@ export class ApprovalsService implements OnApplicationBootstrap {
   }
 
   private async backfillPayouts(): Promise<number> {
+    this.logger.log('backfillPayouts: start');
     const payouts = await this.prisma.payouts.findMany({
       where: { beneficiaryRedeem: { none: {} } },
       select: {
@@ -577,6 +605,9 @@ export class ApprovalsService implements OnApplicationBootstrap {
     reemitApproved: boolean,
     result: ReevaluationResult
   ): Promise<void> {
+    this.logger.log(
+      `reevaluateOne: request ${request.uuid} (${request.status})`
+    );
     if (!(await this.isEntityOpen(request.entityType, request.entityUuid))) {
       await this.closeRequest(
         request,
@@ -636,6 +667,7 @@ export class ApprovalsService implements OnApplicationBootstrap {
     user: ApprovalActor,
     appId: string
   ): Promise<{ canSign: boolean; isLayerApprover: boolean }> {
+    this.logger.log(`viewerOf: request ${request.uuid}, user ${user?.id}`);
     const level = request.approvedLevels + 1;
     if (request.status !== 'PENDING' || level > layerCount) {
       return { canSign: false, isLayerApprover: false };
@@ -679,6 +711,7 @@ export class ApprovalsService implements OnApplicationBootstrap {
   private async summarise(
     requests: ApprovalRequest[]
   ): Promise<Map<string, EntitySummary>> {
+    this.logger.log(`summarise: ${requests.length} request(s)`);
     const summaries = new Map<string, EntitySummary>();
     const uuidsOf = (type: ApprovalEntityType) =>
       requests.filter((r) => r.entityType === type).map((r) => r.entityUuid);
@@ -741,6 +774,7 @@ export class ApprovalsService implements OnApplicationBootstrap {
     user: ApprovalActor,
     appId: string
   ): Promise<DecisionContext> {
+    this.logger.log(`prepareDecision: request ${uuid}, user ${user?.id}`);
     this.requireCaller(user, appId);
     const request = (await this.prisma.approvalRequest.findUnique({
       where: { uuid },
@@ -816,6 +850,9 @@ export class ApprovalsService implements OnApplicationBootstrap {
     note: string | undefined,
     data: Prisma.ApprovalRequestUpdateManyMutationInput
   ): Promise<ApprovalRequest> {
+    this.logger.log(
+      `recordDecision: request ${request.uuid}, level ${level}, ${verdict}`
+    );
     try {
       return await this.prisma.$transaction(async (tx) => {
         const claim = await tx.approvalRequest.updateMany({
