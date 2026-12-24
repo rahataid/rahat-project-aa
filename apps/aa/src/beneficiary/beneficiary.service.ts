@@ -18,7 +18,12 @@ import { UpdateBeneficiaryDto } from './dto/update-beneficiary.dto';
 import { InjectQueue } from '@nestjs/bull';
 import { Job, Queue } from 'bull';
 import { UpdateBeneficiaryGroupTokenDto } from './dto/update-benf-group-token.dto';
-import { GroupPurpose, PayoutType, Prisma } from '@prisma/client';
+import {
+  ApprovalRequest,
+  GroupPurpose,
+  PayoutType,
+  Prisma,
+} from '@prisma/client';
 import { QrPdfService } from './qr-pdf.service';
 import axios from 'axios';
 import { SettingsService } from '@rumsan/settings';
@@ -37,6 +42,7 @@ import { StellarChainService } from '../chain/chain-services/stellar-chain.servi
 import { StellarSponsorService } from '../stellar-sponsor/stellar-sponsor.service';
 import { getOtpHash } from '../utils/hash';
 import { AsyncQueueService } from '../queue/async-queue.service';
+import { ApprovalsService } from '../approvals/approvals.service';
 
 const paginate: PaginatorTypes.PaginateFunction = paginator({ perPage: 20 });
 const BENEFICIARY_BATCH_SIZE = 500;
@@ -80,7 +86,8 @@ export class BeneficiaryService {
     private readonly qrPdfService: QrPdfService,
     private readonly sseService: SseService,
     private readonly moduleRef: ModuleRef,
-    private readonly asyncQueueService: AsyncQueueService
+    private readonly asyncQueueService: AsyncQueueService,
+    private readonly approvalsService: ApprovalsService
   ) {
     this.rsprisma = prisma.rsclient;
   }
@@ -1317,6 +1324,13 @@ export class BeneficiaryService {
       }
     }
 
+    // Disburse-on-create sends the money without a person, so it is exempt from approval.
+    const disbursesOnCreate = await this.settingsService
+      .getPublic('DISBURSED_ON_CREATE')
+      .then((setting) => setting?.value === true)
+      .catch(() => false);
+    let approval: ApprovalRequest | null = null;
+
     // Tx definies a single transaction with a number of operations that either all succeed or all fail together
     // Which is crucial for maintaining data integrity when reserving tokens and creating payouts.
     const createTokenReservation = this.prisma.$transaction(async (tx) => {
@@ -1332,6 +1346,17 @@ export class BeneficiaryService {
       this.logger.log(
         `Tokens reserved for group ${beneficiaryGroupId}: ${totalTokensReserved}`
       );
+
+      if (user?.id && !disbursesOnCreate) {
+        approval = await this.approvalsService.createRequest(
+          {
+            entityType: 'DISBURSEMENT',
+            entityUuid: data.uuid,
+            requestedBy: user,
+          },
+          tx
+        );
+      }
 
       if (isPayoutIntegrated && params) {
         this.logger.debug(
@@ -1362,10 +1387,13 @@ export class BeneficiaryService {
       return {
         status: 'success',
         message: `Successfully reserved ${totalTokensReserved} tokens for group ${benfGroup.name}.`,
+        pendingApproval: !!approval,
       };
     });
     await this.sseService.publishEvent('fund.event', createTokenReservation);
-    return createTokenReservation;
+    const result = await createTokenReservation;
+    if (approval) await this.approvalsService.notifyCreated(approval);
+    return result;
   }
 
   async getAllTokenReservations(dto) {
@@ -1626,7 +1654,7 @@ export class BeneficiaryService {
           select: {
             uuid: true,
             beneficiaryId: true,
-            beneficiary: { select: { walletAddress: true } },
+            beneficiary: { select: { walletAddress: true, extras: true } },
           },
         },
       },

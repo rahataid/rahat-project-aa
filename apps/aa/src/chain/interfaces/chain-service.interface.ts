@@ -92,6 +92,7 @@ export interface AssignTokensDto {
 export class DisburseDto {
   dName: string;
   groups?: string[];
+  requestApproval?: boolean;
 }
 
 export interface FundAccountDto {

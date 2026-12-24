@@ -8,7 +8,9 @@ import {
 import { PayoutType, PayoutMode, DisbursementStatus } from '@prisma/client';
 
 export interface PayoutCreatedByUser {
+  id?: number;
   name: string;
+  email?: string;
 }
 
 export class CreatePayoutDto {

@@ -60,6 +60,20 @@ describe('EvmChainService.getBeneficiaryPayoutTypeByPhone', () => {
     });
   });
 
+  it('skips a payout rejected during approval', async () => {
+    findMany.mockResolvedValue([
+      {
+        uuid: 'g',
+        tokensReserved: [
+          token('t1', 'REJECTED', { rejectedBy: 'lead@example.com' }),
+          token('t2', 'NOT_STARTED'),
+        ],
+      },
+    ]);
+    const payout = await run(groupsOf('g'));
+    expect(payout.uuid).toBe('payout-t2');
+  });
+
   it('rejects when there is no active payout', async () => {
     findMany.mockResolvedValue([
       { uuid: 'g', tokensReserved: [token('t1', 'COMPLETED')] },
@@ -67,5 +81,42 @@ describe('EvmChainService.getBeneficiaryPayoutTypeByPhone', () => {
     await expect(run(groupsOf('g'))).rejects.toMatchObject({
       error: { params: { message: expect.stringContaining('Tokens not reserved') } },
     });
+  });
+});
+
+describe('EvmChainService.sendOtp approval gate', () => {
+  const assertRunnable = jest.fn();
+  let service: any;
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    service = new (EvmChainService as any)(
+      {}, {}, {}, {}, {}, {}, {}, {},
+      { assertRunnable }
+    );
+    jest
+      .spyOn(service, 'getBeneficiaryPayoutTypeByPhone')
+      .mockResolvedValue({ uuid: 'payout-1', type: 'VENDOR', mode: 'ONLINE' });
+    jest.spyOn(service, 'sendOtpByPhone').mockResolvedValue({ id: 1 });
+  });
+
+  it('refuses a payout waiting for approval', async () => {
+    assertRunnable.mockRejectedValue(
+      Object.assign(new Error('waiting'), { code: 'PAYOUT_ERR_APPROVAL_PENDING' })
+    );
+
+    await expect(
+      service.sendOtp({ phoneNumber: '+977', vendorUuid: 'v-1' })
+    ).rejects.toMatchObject({ code: 'PAYOUT_ERR_APPROVAL_PENDING' });
+    expect(service.sendOtpByPhone).not.toHaveBeenCalled();
+  });
+
+  it('sends the OTP for a payout cleared to run', async () => {
+    assertRunnable.mockResolvedValue(undefined);
+
+    await service.sendOtp({ phoneNumber: '+977', vendorUuid: 'v-1' });
+
+    expect(assertRunnable).toHaveBeenCalledWith('PAYOUT', 'payout-1');
+    expect(service.sendOtpByPhone).toHaveBeenCalled();
   });
 });

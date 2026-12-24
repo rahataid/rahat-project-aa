@@ -1086,3 +1086,68 @@ model AsyncQueueJob {
 }
 
 // ============== End Async Queue Jobs SCHEMAS ================
+
+enum ApprovalEntityType {
+  PAYOUT
+  DISBURSEMENT
+}
+
+enum ApprovalStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+enum ApprovalVerdict {
+  APPROVED
+  REJECTED
+}
+
+model ApprovalRequest {
+  id   Int    @id @default(autoincrement())
+  uuid String @unique @default(uuid()) @db.Uuid()
+
+  entityType ApprovalEntityType
+  entityUuid String
+  payload    Json?
+
+  status         ApprovalStatus @default(PENDING)
+  approvedLevels Int            @default(0)
+  executedAt     DateTime?
+  rejectedAt     DateTime?
+
+  requestedById    Int?
+  requestedByName  String?
+  requestedByEmail String?
+
+  createdAt DateTime  @default(now())
+  updatedAt DateTime? @updatedAt()
+
+  decisions ApprovalDecision[]
+
+  @@index([entityType, entityUuid])
+  @@index([status, executedAt])
+  @@index([entityType, status, approvedLevels])
+  @@map("tbl_approval_requests")
+}
+
+model ApprovalDecision {
+  id                Int             @id @default(autoincrement())
+  approvalRequestId Int
+  approvalRequest   ApprovalRequest @relation(fields: [approvalRequestId], references: [id], onDelete: Cascade)
+
+  level      Int
+  label      String
+  permission String
+  verdict    ApprovalVerdict
+  note       String?
+
+  decidedById    Int
+  decidedByName  String?
+  decidedByEmail String?
+  createdAt      DateTime @default(now())
+
+  @@unique([approvalRequestId, level])
+  @@unique([approvalRequestId, decidedById])
+  @@map("tbl_approval_decisions")
+}

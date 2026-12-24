@@ -53,6 +53,7 @@ import { OtpService } from '../otp/otp.service';
 import { getOtpHash, verifyOtpHash } from '../utils/hash';
 import {
   calculatePayoutStatus,
+  isPayoutClosed,
   REDEEM_PAID_STATUSES,
   PayoutWithRelations,
   RedeemStatus,
@@ -69,6 +70,10 @@ import { ethers } from 'ethers';
 import { RedisService } from '../redis/redis.service';
 import { StellarChainService } from '../chain';
 import { ModuleRef } from '@nestjs/core';
+import {
+  ApprovalEvent,
+  ApprovalsService,
+} from '../approvals/approvals.service';
 
 const paginate: PaginatorTypes.PaginateFunction = paginator({ perPage: 10 });
 
@@ -97,7 +102,8 @@ export class PayoutsService {
     @InjectQueue(BQUEUE.BATCH_TRANSFER)
     private readonly batchTransferQueue: Queue,
     private readonly redisService: RedisService,
-    private readonly moduleRef: ModuleRef
+    private readonly moduleRef: ModuleRef,
+    private readonly approvalsService: ApprovalsService
   ) {}
 
   async sendOtp(email: string) {
@@ -325,7 +331,7 @@ export class PayoutsService {
       const existingPayout = await prismaService.payouts.findFirst({
         where: {
           beneficiaryGroupToken: { uuid: groupId },
-          status: { not: 'COMPLETED' },
+          status: { notIn: ['COMPLETED', 'REJECTED'] },
         },
       });
 
@@ -386,22 +392,39 @@ export class PayoutsService {
         }
       }
 
-      const payout = await prismaService.payouts.create({
-        data: {
-          type: createPayoutDto.type,
-          mode: createPayoutDto.mode,
-          // Default to NOT_STARTED if status not provided — prevents NULL in DB
-          // which causes "N/A" on first load before syncPayoutStatus runs
-          status: createPayoutDto.status || 'NOT_STARTED',
-          extras: createPayoutDto.extras,
-          payoutProcessorId: createPayoutDto.payoutProcessorId,
-          beneficiaryGroupToken: {
-            connect: { uuid: groupId },
+      const createWithApproval = async (tx: Prisma.TransactionClient) => {
+        const payout = await tx.payouts.create({
+          data: {
+            type: createPayoutDto.type,
+            mode: createPayoutDto.mode,
+            // Default to NOT_STARTED if status not provided — prevents NULL in DB
+            // which causes "N/A" on first load before syncPayoutStatus runs
+            status: createPayoutDto.status || 'NOT_STARTED',
+            extras: createPayoutDto.extras,
+            payoutProcessorId: createPayoutDto.payoutProcessorId,
+            beneficiaryGroupToken: {
+              connect: { uuid: groupId },
+            },
           },
-        },
-      });
+        });
+        const approval = await this.approvalsService.createRequest(
+          { entityType: 'PAYOUT', entityUuid: payout.uuid, requestedBy: user },
+          tx
+        );
+        return { payout, approval };
+      };
 
-      if (payout.type === 'VENDOR') {
+      const { payout, approval } =
+        prismaService === this.prisma
+          ? await this.prisma.$transaction(createWithApproval)
+          : await createWithApproval(prismaService);
+
+      if (approval) {
+        this.logger.log(
+          `Payout ${payout.uuid} is waiting for approval (${approval.uuid}); not starting it yet`
+        );
+        await this.approvalsService.notifyCreated(approval);
+      } else if (payout.type === 'VENDOR') {
         if (!beneficiaryGroupTokens.isDisbursed) {
           // Tokens aren't on beneficiary wallets yet (e.g. token + payout
           // created together). Creating redeems now would surface the payout
@@ -497,52 +520,178 @@ export class PayoutsService {
       const payout = groupToken?.payout;
       if (!payout || payout.type !== 'VENDOR') return;
 
-      if ((payout.extras as { cancelledBy?: string } | null)?.cancelledBy) {
+      if (isPayoutClosed(payout.extras)) {
         this.logger.log(
-          `[onTokenDisbursed] payout ${payout.uuid} is cancelled — not starting`
+          `[onTokenDisbursed] payout ${payout.uuid} is cancelled or rejected — not starting`
         );
         return;
       }
 
-      // Atomic claim: only a NOT_STARTED payout with no redeems moves to
-      // PENDING, and only one caller can win it, so redeems are never created
-      // twice (duplicate events, or create() already having queued them).
-      const { count } = await this.prisma.payouts.updateMany({
-        where: {
-          uuid: payout.uuid,
-          OR: [{ status: 'NOT_STARTED' }, { status: null }],
-          beneficiaryRedeem: { none: {} },
-        },
-        data: { status: 'PENDING' },
-      });
-
-      if (count !== 1) {
+      if (await this.approvalsService.isBlocked('PAYOUT', payout.uuid)) {
         this.logger.log(
-          `[onTokenDisbursed] payout ${payout.uuid} already started (status ${payout.status}) — skipping`
+          `[onTokenDisbursed] payout ${payout.uuid} is waiting for approval — not starting`
+        );
+        return;
+      }
+
+      if (
+        !(await this.approvalsService.claimExecution('PAYOUT', payout.uuid))
+      ) {
+        this.logger.log(
+          `[onTokenDisbursed] payout ${payout.uuid} approved run already taken — skipping`
         );
         return;
       }
 
       try {
-        await this.queueVendorPayoutRedeems(payout, groupToken);
+        await this.startVendorPayout(payout, groupToken, '[onTokenDisbursed]');
       } catch (error) {
-        // Release the claim so the payout isn't stuck PENDING without redeems.
-        await this.prisma.payouts.update({
-          where: { uuid: payout.uuid },
-          data: { status: 'NOT_STARTED' },
-        });
+        await this.approvalsService.releaseExecution(
+          'PAYOUT',
+          payout.uuid,
+          error
+        );
         throw error;
       }
-
-      this.logger.log(
-        `[onTokenDisbursed] group ${groupUuid}: payout ${payout.uuid} (${payout.mode}) moved to PENDING, vendor redeem job queued`
-      );
     } catch (error: any) {
       this.logger.error(
         `[onTokenDisbursed] failed to start vendor payout for group ${groupUuid}: ${error.message}`,
         error.stack
       );
     }
+  }
+
+  @OnEvent(EVENTS.APPROVAL.COMPLETED)
+  async onApprovalCompleted(event: ApprovalEvent): Promise<void> {
+    if (event?.entityType !== 'PAYOUT') return;
+    const uuid = event.entityUuid;
+
+    try {
+      const payout = await this.prisma.payouts.findUnique({
+        where: { uuid },
+        include: { beneficiaryGroupToken: true },
+      });
+      if (!payout || isPayoutClosed(payout.extras)) {
+        this.logger.warn(
+          `[onApprovalCompleted] payout ${uuid} is missing, cancelled or rejected — not starting`
+        );
+        return;
+      }
+
+      const groupToken = payout.beneficiaryGroupToken;
+      const isManual = payout.payoutProcessorId === 'manual-bank-transfer';
+      if (payout.type === 'VENDOR' ? !groupToken?.isDisbursed : !isManual) {
+        this.logger.log(
+          `[onApprovalCompleted] payout ${uuid} approved; it starts ${
+            payout.type === 'VENDOR'
+              ? 'once its tokens are disbursed'
+              : 'when it is triggered'
+          }`
+        );
+        return;
+      }
+
+      if (!(await this.approvalsService.claimExecution('PAYOUT', uuid))) return;
+
+      try {
+        if (payout.type === 'VENDOR') {
+          await this.startVendorPayout(
+            payout,
+            groupToken,
+            '[onApprovalCompleted]'
+          );
+        } else {
+          await this.offrampService.addToManualPayoutQueue({
+            payoutUUID: uuid,
+          });
+        }
+      } catch (error) {
+        await this.approvalsService.releaseExecution('PAYOUT', uuid, error);
+        return;
+      }
+
+      this.logger.log(`[onApprovalCompleted] approved payout ${uuid} started`);
+    } catch (error: any) {
+      this.logger.error(
+        `[onApprovalCompleted] failed to start approved payout ${uuid}: ${error?.message}`,
+        error?.stack
+      );
+    }
+  }
+
+  @OnEvent(EVENTS.APPROVAL.REJECTED)
+  async onApprovalRejected(event: ApprovalEvent): Promise<void> {
+    if (event?.entityType !== 'PAYOUT') return;
+
+    try {
+      const payout = await this.prisma.payouts.findUnique({
+        where: { uuid: event.entityUuid },
+      });
+      if (!payout) return;
+
+      await this.prisma.payouts.update({
+        where: { uuid: payout.uuid },
+        data: {
+          status: 'REJECTED',
+          extras: {
+            ...((payout.extras as object) ?? {}),
+            rejectedBy: event.decidedByEmail || 'unknown',
+            rejectedReason: event.reason,
+          },
+        },
+      });
+      this.logger.log(
+        `[onApprovalRejected] payout ${payout.uuid} rejected during approval: ${event.reason}`
+      );
+    } catch (error: any) {
+      this.logger.error(
+        `[onApprovalRejected] failed to mark payout ${event.entityUuid} rejected: ${error?.message}`,
+        error?.stack
+      );
+    }
+  }
+
+  /**
+   * Moves a NOT_STARTED vendor payout to PENDING and queues its redeem job.
+   * Atomic claim: only a NOT_STARTED payout with no redeems moves to
+   * PENDING, and only one caller can win it, so redeems are never created
+   * twice (duplicate events, or create() already having queued them).
+   */
+  private async startVendorPayout(
+    payout: Pick<Payouts, 'uuid' | 'mode' | 'status'>,
+    groupToken: { uuid: string; groupId: string; numberOfTokens: number },
+    tag: string
+  ): Promise<void> {
+    const { count } = await this.prisma.payouts.updateMany({
+      where: {
+        uuid: payout.uuid,
+        OR: [{ status: 'NOT_STARTED' }, { status: null }],
+        beneficiaryRedeem: { none: {} },
+      },
+      data: { status: 'PENDING' },
+    });
+
+    if (count !== 1) {
+      this.logger.log(
+        `${tag} payout ${payout.uuid} already started (status ${payout.status}) — skipping`
+      );
+      return;
+    }
+
+    try {
+      await this.queueVendorPayoutRedeems(payout, groupToken);
+    } catch (error) {
+      // Release the claim so the payout isn't stuck PENDING without redeems.
+      await this.prisma.payouts.update({
+        where: { uuid: payout.uuid },
+        data: { status: 'NOT_STARTED' },
+      });
+      throw error;
+    }
+
+    this.logger.log(
+      `${tag} group ${groupToken.groupId}: payout ${payout.uuid} (${payout.mode}) moved to PENDING, vendor redeem job queued`
+    );
   }
 
   /**
@@ -806,8 +955,8 @@ export class PayoutsService {
       return;
     }
 
-    // Cancelled payouts are terminal — see syncPayoutStatus guard.
-    if ((payout.extras as { cancelledBy?: string } | null)?.cancelledBy) {
+    // Cancelled and rejected payouts are terminal — see syncPayoutStatus guard.
+    if (isPayoutClosed(payout.extras)) {
       return;
     }
 
@@ -829,10 +978,11 @@ export class PayoutsService {
     newStatus: RedeemStatus,
     refreshGap = false
   ): Promise<void> {
-    // Cancelled payouts are terminal (cancelPayout stamps extras.cancelledBy).
-    // Never auto-recompute them — lingering queued jobs may still fail
-    // afterwards and would otherwise flip COMPLETED back to FAILED.
-    if ((payout.extras as { cancelledBy?: string } | null)?.cancelledBy) {
+    // Cancelled payouts (extras.cancelledBy) and payouts rejected during
+    // approval (extras.rejectedBy) are terminal. Never auto-recompute them —
+    // lingering queued jobs may still fail afterwards and would otherwise
+    // flip COMPLETED back to FAILED, or REJECTED back to NOT_STARTED.
+    if (isPayoutClosed(payout.extras)) {
       return;
     }
     // any paid beneficiary is enough; status can still be PENDING while the
@@ -1202,6 +1352,16 @@ export class PayoutsService {
         });
       }
 
+      const approval = await this.approvalsService.findLive('PAYOUT', uuid);
+      if (approval?.status === 'PENDING') {
+        throw new RpcException({
+          message:
+            'A payout cannot be changed while it is waiting for approval',
+          code: 'PAYOUT_ERR_APPROVAL_PENDING',
+          params: { uuid },
+        });
+      }
+
       const updatedPayout = await this.prisma.payouts.update({
         where: { uuid },
         data: updatePayoutDto,
@@ -1404,6 +1564,8 @@ export class PayoutsService {
       });
     }
 
+    await this.approvalsService.assertRunnable('PAYOUT', uuid);
+
     // Check if tokens have been disbursed to the beneficiary group
     // isDisbursed is set to true only after EVM/Stellar blockchain confirmation
     if (!payoutDetails.beneficiaryGroupToken?.isDisbursed) {
@@ -1424,62 +1586,76 @@ export class PayoutsService {
       });
     }
 
-    const payoutExtras = payoutDetails.extras as {
-      paymentProviderType: string;
-      paymentProviderName: string;
-    };
-
-    const BeneficiaryPayoutDetails = await this.fetchBeneficiaryPayoutDetails(
-      uuid
-    );
-
-    // Stash trigger time for group_gap (trigger -> completion), FSP only.
-    if (payoutDetails.type === 'FSP') {
-      await this.prisma.payouts.update({
-        where: { uuid },
-        data: {
-          extras: {
-            ...(payoutDetails.extras as object),
-            payoutTriggeredAt: new Date().toISOString(),
-            payoutTriggeredBy: user?.name,
-          },
-        },
+    if (!(await this.approvalsService.claimExecution('PAYOUT', uuid))) {
+      await this.approvalsService.assertRunnable('PAYOUT', uuid);
+      throw new RpcException({
+        message: `Payout with UUID '${uuid}' has already been triggered`,
+        code: 'PAYOUT_ERR_ALREADY_TRIGGERED',
+        params: { uuid },
       });
     }
 
-    // Handle regular FSP payouts (existing logic)
-    const offrampWalletAddress =
-      await this.offrampService.getOfframpWalletAddress();
+    try {
+      const payoutExtras = payoutDetails.extras as {
+        paymentProviderType: string;
+        paymentProviderName: string;
+      };
 
-    const stellerOfframpQueuePayload: FSPPayoutDetails[] =
-      BeneficiaryPayoutDetails.map((beneficiary) => ({
-        amount: beneficiary.amount,
-        beneficiaryWalletAddress: beneficiary.walletAddress,
-        beneficiaryBankDetails: beneficiary.bankDetails,
-        payoutUUID: uuid,
-        payoutProcessorId: payoutDetails.payoutProcessorId,
-        beneficiaryPhoneNumber: beneficiary.phoneNumber,
-        offrampWalletAddress,
-        offrampType: payoutExtras.paymentProviderType,
-      }));
+      const BeneficiaryPayoutDetails = await this.fetchBeneficiaryPayoutDetails(
+        uuid
+      );
 
-    await this.stellarTransferService.addBulkToTokenTransferQueue(
-      stellerOfframpQueuePayload
-    );
-    this.eventEmitter.emit(EVENTS.NOTIFICATION.CREATE, {
-      payload: {
-        title: `Payout Triggered`,
-        description: `Payout ${
-          payoutDetails.beneficiaryGroupToken.beneficiaryGroup.name
-        } has been triggered by ${user?.name} in ${
-          projectName.value['project_name'] || projectId
-        }`,
-        group: 'Payout',
-        projectId: projectId,
-        notify: true,
-      },
-    });
-    return 'Payout verification initiated successfully. It may take some time to complete. If a payout verification fails, you can retry it by re-clicking "Verify Manual Payout" button.';
+      // Stash trigger time for group_gap (trigger -> completion), FSP only.
+      if (payoutDetails.type === 'FSP') {
+        await this.prisma.payouts.update({
+          where: { uuid },
+          data: {
+            extras: {
+              ...(payoutDetails.extras as object),
+              payoutTriggeredAt: new Date().toISOString(),
+              payoutTriggeredBy: user?.name,
+            },
+          },
+        });
+      }
+
+      // Handle regular FSP payouts (existing logic)
+      const offrampWalletAddress =
+        await this.offrampService.getOfframpWalletAddress();
+
+      const stellerOfframpQueuePayload: FSPPayoutDetails[] =
+        BeneficiaryPayoutDetails.map((beneficiary) => ({
+          amount: beneficiary.amount,
+          beneficiaryWalletAddress: beneficiary.walletAddress,
+          beneficiaryBankDetails: beneficiary.bankDetails,
+          payoutUUID: uuid,
+          payoutProcessorId: payoutDetails.payoutProcessorId,
+          beneficiaryPhoneNumber: beneficiary.phoneNumber,
+          offrampWalletAddress,
+          offrampType: payoutExtras.paymentProviderType,
+        }));
+
+      await this.stellarTransferService.addBulkToTokenTransferQueue(
+        stellerOfframpQueuePayload
+      );
+      this.eventEmitter.emit(EVENTS.NOTIFICATION.CREATE, {
+        payload: {
+          title: `Payout Triggered`,
+          description: `Payout ${
+            payoutDetails.beneficiaryGroupToken.beneficiaryGroup.name
+          } has been triggered by ${user?.name} in ${
+            projectName.value['project_name'] || projectId
+          }`,
+          group: 'Payout',
+          projectId: projectId,
+          notify: true,
+        },
+      });
+      return 'Payout verification initiated successfully. It may take some time to complete. If a payout verification fails, you can retry it by re-clicking "Verify Manual Payout" button.';
+    } catch (error) {
+      await this.approvalsService.releaseExecution('PAYOUT', uuid, error);
+      throw error;
+    }
   }
 
   async triggerOneFailedPayoutRequest(payload: {
@@ -2243,6 +2419,7 @@ export class PayoutsService {
     matchBy: ManualPayoutMatchBy = 'bankAccount'
   ): Promise<ManualPayoutVerificationResult> {
     this.validatePayoutUUID(payoutUUID);
+    await this.approvalsService.assertRunnable('PAYOUT', payoutUUID);
 
     this.logger.log(
       `Starting manual payout verification for payout UUID: '${payoutUUID}' (matchBy: ${matchBy})`
@@ -3131,6 +3308,23 @@ export class PayoutsService {
         toCancel?.length ?? 0
       } redeems marked CANCELLED`
     );
+
+    try {
+      const approval = await this.approvalsService.findLive(
+        'PAYOUT',
+        payoutUuid
+      );
+      if (approval && approval.status !== 'REJECTED' && !approval.executedAt) {
+        await this.approvalsService.closeRequest(
+          approval,
+          'the payout was cancelled'
+        );
+      }
+    } catch (err: any) {
+      this.logger.warn(
+        `Payout ${payoutUuid} cancelled, but its approval request could not be closed: ${err?.message}`
+      );
+    }
     // Block: Token returning from cancelled wallets in beneficiaryRedeem
     // Skip when every redeem already succeeded — nothing to return.
     if (walletForReturn.length) {

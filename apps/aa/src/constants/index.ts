@@ -431,6 +431,12 @@ export const JOBS = {
   HEALTH: {
     GET: 'rahat.jobs.health.getcheck',
   },
+  APPROVALS: {
+    LIST: 'aa.jobs.approvals.list',
+    GET: 'aa.jobs.approvals.get',
+    APPROVE: 'aa.jobs.approvals.approve',
+    REJECT: 'aa.jobs.approvals.reject',
+  },
 };
 
 export const EVENTS = {
@@ -452,6 +458,11 @@ export const EVENTS = {
     'events.beneficiary_group_sponsorship_revoke',
   NOTIFICATION: {
     CREATE: 'events.notification.create',
+  },
+  APPROVAL: {
+    COMPLETED: 'events.approval.completed',
+    REJECTED: 'events.approval.rejected',
+    SETTINGS_CHANGED: 'events.approval.settings_changed',
   },
 };
 

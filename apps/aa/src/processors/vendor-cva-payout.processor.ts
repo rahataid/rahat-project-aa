@@ -16,6 +16,7 @@ import {
 import { getOtpHash } from '../utils/hash';
 import { OtpService } from '../otp/otp.service';
 import { Prisma } from '@prisma/client';
+import { ApprovalsService } from '../approvals/approvals.service';
 
 @Processor(BQUEUE.VENDOR_CVA)
 @Injectable()
@@ -24,7 +25,8 @@ export class VendorOfflinePayoutProcessor {
 
   constructor(
     private readonly otpService: OtpService,
-    private readonly prismaService: PrismaService // TODO: STELLAR DETACH - re-add once stellar module is rewritten. // private readonly stellarService: StellarService,
+    private readonly prismaService: PrismaService, // TODO: STELLAR DETACH - re-add once stellar module is rewritten. // private readonly stellarService: StellarService,
+    private readonly approvalsService: ApprovalsService
   ) {}
 
   @Process({ name: JOBS.VENDOR.ONLINE_PAYOUT, concurrency: 5 })
@@ -63,6 +65,17 @@ export class VendorOfflinePayoutProcessor {
       }
 
       const { payout, beneficiaryGroup } = beneficiaryGroupTokens;
+
+      if (
+        payout &&
+        (await this.approvalsService.isBlocked('PAYOUT', payout.uuid))
+      ) {
+        this.logger.warn(
+          `Payout ${payout.uuid} is not cleared by approval; no redeems created`,
+          VendorOfflinePayoutProcessor.name
+        );
+        return;
+      }
 
       // Validate amount is provided
       if (!data.amount) {
@@ -164,6 +177,17 @@ export class VendorOfflinePayoutProcessor {
       }
 
       const { payout, beneficiaryGroup } = beneficiaryGroupTokens;
+
+      if (
+        payout &&
+        (await this.approvalsService.isBlocked('PAYOUT', payout.uuid))
+      ) {
+        this.logger.warn(
+          `Payout ${payout.uuid} is not cleared by approval; no OTPs sent`,
+          VendorOfflinePayoutProcessor.name
+        );
+        return;
+      }
 
       // Validate amount is provided
       if (!data.amount) {

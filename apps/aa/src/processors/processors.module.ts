@@ -26,6 +26,7 @@ import { ChainModule } from '../chain/chain.module';
 import { OfflineRedemptionProcessor } from './offline-redemption.processor';
 import { QueueModule } from '../queue/queue.module';
 import { BeneficiaryProcessor } from './beneficiary.processor';
+import { ApprovalsModule } from '../approvals/approvals.module';
 
 @Module({
   imports: [
@@ -36,6 +37,7 @@ import { BeneficiaryProcessor } from './beneficiary.processor';
     PayoutsModule,
     StakeholdersModule,
     forwardRef(() => ChainModule),
+    ApprovalsModule,
     ClientsModule.register([
       {
         name: CORE_MODULE,

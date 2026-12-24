@@ -19,6 +19,7 @@ import { CommsModule } from '../comms/comms.module';
 import { ClientsModule, Transport } from '@nestjs/microservices';
 import { VendorsModule } from '../vendors/vendors.module';
 import { AuthModule } from '../auth/auth.module';
+import { ApprovalsModule } from '../approvals/approvals.module';
 import { PayoutsModule } from '../payouts/payouts.module';
 import { QueueService } from '../queue/queue.service';
 import { QueueModule } from '../queue/queue.module';
@@ -116,6 +117,7 @@ import { DashboardReportsModule } from '../dashboard-reports';
     OtpModule,
     FundallocationModule,
     AuthModule,
+    ApprovalsModule,
     SseModule,
     RedisModule,
     QueueModule,

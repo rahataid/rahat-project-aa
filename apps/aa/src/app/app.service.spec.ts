@@ -2,6 +2,8 @@ import { Test, TestingModule } from '@nestjs/testing';
 import { AppService } from './app.service';
 import { SettingsService } from '@rumsan/settings';
 import { PrismaService } from '@rumsan/prisma';
+import { EventEmitter2 } from '@nestjs/event-emitter';
+import { EVENTS } from '../constants';
 
 jest.mock('./settings.config', () => ({
   setSettings: jest.fn(),
@@ -31,6 +33,10 @@ describe('AppService', () => {
         {
           provide: PrismaService,
           useValue: {},
+        },
+        {
+          provide: EventEmitter2,
+          useValue: { emit: jest.fn() },
         },
       ],
     }).compile();
@@ -179,6 +185,84 @@ describe('AppService', () => {
         cmd: 'test.pattern',
         uuid: 'test-uuid',
       });
+    });
+  });
+
+  describe('approval settings change', () => {
+    const settingsService = {
+      create: jest.fn().mockResolvedValue({}),
+      listPublic: jest.fn().mockResolvedValue({}),
+    };
+    const prisma = {
+      setting: {
+        findUnique: jest.fn().mockResolvedValue({
+          isReadOnly: false,
+          isPrivate: false,
+        }),
+        upsert: jest.fn(async ({ where }) => ({ name: where.name })),
+      },
+    };
+    const events = { emit: jest.fn() };
+    const build = () =>
+      new AppService(
+        settingsService as unknown as SettingsService,
+        prisma as unknown as PrismaService,
+        events as unknown as EventEmitter2
+      );
+
+    beforeEach(() => events.emit.mockClear());
+
+    it('announces a change to APPROVAL_FLOW_SETTINGS written by name', async () => {
+      await build().updateSettingsByName({
+        settings: [{ name: 'approval_flow_settings', value: { layers: [] } }],
+      } as any);
+
+      expect(events.emit).toHaveBeenCalledWith(
+        EVENTS.APPROVAL.SETTINGS_CHANGED
+      );
+    });
+
+    it('announces a change written in bulk', async () => {
+      await build().updateSettingsBulk({
+        projectId: 'p1',
+        settings: [
+          { name: 'APPROVAL_FLOW_SETTINGS', value: {}, dataType: 'OBJECT' },
+        ],
+      } as any);
+
+      expect(events.emit).toHaveBeenCalledWith(
+        EVENTS.APPROVAL.SETTINGS_CHANGED
+      );
+    });
+
+    it('announces a newly created approval setting', async () => {
+      await build().addSettings({ name: 'APPROVAL_FLOW_SETTINGS', value: {} });
+
+      expect(events.emit).toHaveBeenCalledWith(
+        EVENTS.APPROVAL.SETTINGS_CHANGED
+      );
+    });
+
+    it('stays quiet for other settings', async () => {
+      await build().updateSettingsByName({
+        settings: [{ name: 'PROJECTINFO', value: {} }],
+      } as any);
+      await build().addSettings({ name: 'CHAIN_SETTINGS', value: {} });
+
+      expect(events.emit).not.toHaveBeenCalled();
+    });
+
+    it('stays quiet when the approval setting was skipped', async () => {
+      prisma.setting.findUnique.mockResolvedValueOnce({
+        isReadOnly: true,
+        isPrivate: false,
+      });
+
+      await build().updateSettingsByName({
+        settings: [{ name: 'APPROVAL_FLOW_SETTINGS', value: {} }],
+      } as any);
+
+      expect(events.emit).not.toHaveBeenCalled();
     });
   });
 });

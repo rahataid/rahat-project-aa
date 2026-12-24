@@ -1,4 +1,5 @@
 export const ACTIONS = {
+  MANAGE: 'manage',
   CREATE: 'create',
   READ: 'read',
   UPDATE: 'update',
