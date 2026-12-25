@@ -6,7 +6,6 @@ import {
   MS_AUTH_JOBS,
 } from '@rumsan/user/ability/ms-rpc-auth';
 import { firstValueFrom } from 'rxjs';
-import { ACTIONS, SUBJECTS } from '../common/ability.constants';
 import {
   APPROVAL_SUBJECT,
   APPROVE_ACTION,
@@ -76,7 +75,6 @@ export class ApprovalAbilityService {
     layer: ApprovalLayer;
   }): Promise<boolean> {
     const { userId, appId, entityType, layer } = input;
-    // Manage all covers approve, so a user denied approve is not an admin either.
     const permitted = await this.can({
       userId,
       appId,
@@ -86,15 +84,8 @@ export class ApprovalAbilityService {
     if (!permitted) return false;
     const wanted = layer.role.trim().toLowerCase();
     const roles = await this.rolesOf(userId, appId);
-    if (roles.some((role) => role.trim().toLowerCase() === wanted)) {
-      return true;
-    }
-    return this.can({
-      userId,
-      appId,
-      action: ACTIONS.MANAGE,
-      subject: SUBJECTS.ALL,
-    });
+    // Manage all covers approve but not the role, so admins sign only layers whose role they hold.
+    return roles.some((role) => role.trim().toLowerCase() === wanted);
   }
 
   async assertCanSign(input: {

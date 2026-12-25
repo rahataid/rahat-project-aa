@@ -764,7 +764,7 @@ describe('ApprovalsService', () => {
         });
       });
 
-      it('admin requester sees isLayerApprover but not canSign', async () => {
+      it('requester with the layer role sees isLayerApprover but not canSign', async () => {
         const requester = { id: 1, name: 'Asha', email: 'asha@example.org' };
 
         await expect(view(pendingRequest(), requester)).resolves.toEqual({

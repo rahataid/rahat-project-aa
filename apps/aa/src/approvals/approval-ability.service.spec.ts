@@ -90,19 +90,24 @@ describe('ApprovalAbilityService', () => {
       expect(asked(send)).toEqual(['approve:Fund Management']);
     });
 
-    it('admin signs any layer, asked only when the layer role does not match', async () => {
-      // Shared-auth treats manage all as covering approve too.
+    it('admin without the layer role does not sign', async () => {
+      // Shared-auth treats manage all as covering approve, so only the role stops them.
       const send = auth({
         allow: ['manage:all', 'approve:Fund Management'],
         roles: ['Admin'],
       });
 
+      await expect(ask(send, 'Finance Reviewer')).resolves.toBe(false);
+      expect(asked(send)).toEqual(['approve:Fund Management', 'roles']);
+    });
+
+    it('admin who also holds the layer role signs', async () => {
+      const send = auth({
+        allow: ['manage:all', 'approve:Fund Management'],
+        roles: ['Admin', 'Finance Reviewer'],
+      });
+
       await expect(ask(send, 'Finance Reviewer')).resolves.toBe(true);
-      expect(asked(send)).toEqual([
-        'approve:Fund Management',
-        'roles',
-        'manage:all',
-      ]);
     });
 
     it('approve plus the layer role signs', async () => {
