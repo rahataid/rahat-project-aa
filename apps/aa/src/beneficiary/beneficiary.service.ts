@@ -48,6 +48,10 @@ import {
   parseFormula,
   suggestAmounts,
 } from '../allocation/formulas';
+import {
+  assertAllocationsMatch,
+  getAllocations,
+} from '../allocation/allocation';
 
 const paginate: PaginatorTypes.PaginateFunction = paginator({ perPage: 20 });
 const BENEFICIARY_BATCH_SIZE = 500;
@@ -520,6 +524,7 @@ export class BeneficiaryService {
       },
       select: {
         benTokens: true,
+        latestAssignedTokens: true,
         BeneficiaryRedeem: {
           select: {
             amount: true,
@@ -541,6 +546,7 @@ export class BeneficiaryService {
     return {
       availableToken: ethers.formatUnits(tokenAllocation, decimal),
       assignedToken: benDetails?.benTokens,
+      latestAssignedToken: benDetails?.latestAssignedTokens,
       redemmedToken: redemeedToken,
     };
   }
@@ -1232,23 +1238,10 @@ export class BeneficiaryService {
       });
     }
 
-    const rows = await this.prisma.beneficiaryToGroup.findMany({
-      where: {
-        groupId: beneficiaryGroupId,
-        beneficiary: { deletedAt: null },
-      },
-      select: { beneficiary: { select: { uuid: true, extras: true } } },
-      // Fixed order so rounding leftovers land on the same people every time.
-      orderBy: { id: 'asc' },
-    });
-
+    const members = await this.getAllocationMembers(beneficiaryGroupId);
     const formula = await this.getAllocationFormula();
 
-    const amounts = suggestAmounts(
-      rows.map((row) => row.beneficiary),
-      formula,
-      totalTokensReserved
-    );
+    const amounts = suggestAmounts(members, formula, totalTokensReserved);
     const allocations = Object.entries(amounts).map(
       ([beneficiaryId, amount]) => ({ beneficiaryId, amount })
     );
@@ -1257,6 +1250,17 @@ export class BeneficiaryService {
       allocations,
       total: allocations.reduce((sum, a) => sum + a.amount, 0),
     };
+  }
+
+  // Suggest and reserve must see the same members in the same order.
+  private async getAllocationMembers(groupId: string) {
+    const rows = await this.prisma.beneficiaryToGroup.findMany({
+      where: { groupId, beneficiary: { deletedAt: null } },
+      select: { beneficiary: { select: { uuid: true, extras: true } } },
+      // Fixed order so rounding leftovers land on the same people every time.
+      orderBy: { id: 'asc' },
+    });
+    return rows.map((row) => row.beneficiary);
   }
 
   private async getAllocationFormula(): Promise<AllocationFormula> {
@@ -1279,6 +1283,7 @@ export class BeneficiaryService {
       beneficiaryGroupId,
       title,
       totalTokensReserved,
+      allocations: submitted,
       user,
       isPayoutIntegrated,
       skipOldPayoutForRemaining,
@@ -1353,6 +1358,21 @@ export class BeneficiaryService {
       }
     }
 
+    const members = await this.getAllocationMembers(beneficiaryGroupId);
+
+    // Checked before skip-old, which cannot be undone.
+    let allocations: Record<string, number> | undefined;
+    if (submitted) {
+      const formula = await this.getAllocationFormula();
+      allocations = suggestAmounts(members, formula, totalTokensReserved);
+      // family_size ignores the total, so the reserved one must be checked too
+      const total = Object.values(allocations).reduce((sum, a) => sum + a, 0);
+      assertAllocationsMatch(
+        submitted,
+        total === totalTokensReserved ? allocations : {}
+      );
+    }
+
     // Must finish before the new reservation: GROUP_TOKEN_RESERVED_FOR_DISBURSE can
     // start disbursing immediately and the return would otherwise claw back new tokens.
     if (skipOldPayoutForRemaining) {
@@ -1405,8 +1425,25 @@ export class BeneficiaryService {
           groupId: beneficiaryGroupId,
           numberOfTokens: totalTokensReserved,
           createdBy: user?.name,
+          ...(allocations && { allocations }),
         },
       });
+
+      // One update per distinct amount rather than one per beneficiary.
+      const byAmount = new Map<number, string[]>();
+      for (const [uuid, share] of getAllocations(
+        { numberOfTokens: totalTokensReserved, allocations },
+        members.map((member) => member.uuid)
+      )) {
+        const amount = Math.floor(share);
+        byAmount.set(amount, [...(byAmount.get(amount) ?? []), uuid]);
+      }
+      for (const [amount, uuids] of byAmount) {
+        await tx.beneficiary.updateMany({
+          where: { uuid: { in: uuids } },
+          data: { latestAssignedTokens: amount },
+        });
+      }
 
       this.logger.log(
         `Tokens reserved for group ${beneficiaryGroupId}: ${totalTokensReserved}`

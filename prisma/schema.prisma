@@ -91,6 +91,8 @@ model Beneficiary {
 
   gender    Gender? @default(UNKNOWN)
   benTokens Int?    @default(0)
+  // Amount from the most recent reservation; benTokens is the running total.
+  latestAssignedTokens Int?
   extras    Json?
 
   isVerified Boolean @default(false)

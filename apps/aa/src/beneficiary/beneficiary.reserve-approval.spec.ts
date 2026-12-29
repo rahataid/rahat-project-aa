@@ -24,6 +24,7 @@ const reserve = async (
     beneficiaryGroupTokens: {
       create: jest.fn(async () => ({ uuid: 'res-1' })),
     },
+    beneficiary: { updateMany: jest.fn() },
   };
   let committed = false;
   let notifiedAfterCommit: boolean | undefined;
@@ -31,6 +32,9 @@ const reserve = async (
     logger: { debug: jest.fn(), log: jest.fn(), warn: jest.fn() },
     prisma: {
       beneficiaryGroupTokens: { findFirst: jest.fn(async () => null) },
+      beneficiaryToGroup: {
+        findMany: jest.fn(async () => [{ beneficiary: { uuid: 'b1' } }]),
+      },
       beneficiaryGroups: {
         findUnique: jest.fn(async () => ({
           uuid: 'group-1',
@@ -71,7 +75,11 @@ const reserve = async (
   };
   const result = await (
     BeneficiaryService.prototype as any
-  ).reserveTokenToGroup.call(ctx, input);
+  ).reserveTokenToGroup.call(
+    // the prototype gives the stub the private helpers
+    Object.setPrototypeOf(ctx, BeneficiaryService.prototype),
+    input
+  );
   return { result, ctx, tx, notifiedAfterCommit: () => notifiedAfterCommit };
 };
 

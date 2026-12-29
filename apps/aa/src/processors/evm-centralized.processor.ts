@@ -11,6 +11,7 @@ import { InkindsService } from '../inkinds';
 import { ModuleRef } from '@nestjs/core';
 import { lastValueFrom } from 'rxjs';
 import { MediaItem } from '../utils/evidence';
+import { getAllocations } from '../allocation/allocation';
 
 const AAProjectABI = require('../contracts/abis/AAProject.json');
 const TriggerManagerABI = require('../contracts/abis/TriggerManager.json');
@@ -1575,13 +1576,17 @@ export class EVMCentralizedProcessor implements OnModuleInit {
   private async fetchGroupTokenAmounts(groupUuid: string) {
     return this.prismaService.beneficiaryGroupTokens.findMany({
       where: { groupId: groupUuid, isDisbursed: false },
-      select: { numberOfTokens: true, groupId: true },
+      select: { numberOfTokens: true, groupId: true, allocations: true },
     });
   }
 
   private computeBeneficiaryTokenDistribution(
     groups: any[],
-    tokens: { numberOfTokens: number; groupId: string }[]
+    tokens: {
+      numberOfTokens: number;
+      groupId: string;
+      allocations?: unknown;
+    }[]
   ) {
     const csvData: Record<
       string,
@@ -1590,8 +1595,6 @@ export class EVMCentralizedProcessor implements OnModuleInit {
 
     groups.forEach((group) => {
       const groupToken = tokens.find((t) => t.groupId === group.uuid);
-      const totalTokens = groupToken?.numberOfTokens ?? 0;
-
       const uniqueBeneficiaries = new Map<
         string,
         (typeof group.groupedBeneficiaries)[0]
@@ -1609,12 +1612,19 @@ export class EVMCentralizedProcessor implements OnModuleInit {
         return;
       }
 
-      const tokenPerBeneficiary = totalTokens / totalBeneficiaries;
+      const shares = getAllocations(
+        {
+          numberOfTokens: groupToken?.numberOfTokens ?? 0,
+          allocations: groupToken?.allocations,
+        },
+        [...uniqueBeneficiaries.keys()]
+      );
 
       uniqueBeneficiaries.forEach(({ Beneficiary }) => {
         const phone = Beneficiary.pii.phone;
         const walletAddress = Beneficiary.walletAddress;
-        const amount = tokenPerBeneficiary;
+        const amount = shares.get(Beneficiary.uuid) as number;
+        if (groupToken?.allocations && !amount) return;
 
         if (csvData[phone]) {
           csvData[phone].amount = (

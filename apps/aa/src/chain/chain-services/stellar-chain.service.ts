@@ -38,6 +38,7 @@ import { getOtpHash, verifyOtpHash } from '../../utils/hash';
 import { getInfoMedia, toMediaItems } from '../../utils/evidence';
 import { OtpService } from '../../otp/otp.service';
 import { isPayoutClosed } from '../../utils/getBeneficiaryRedemStatus';
+import { getAllocations } from '../../allocation/allocation';
 import { ApprovalsService } from '../../approvals/approvals.service';
 import { InkindsService } from '../../inkinds/inkinds.service';
 import { ModuleRef } from '@nestjs/core';
@@ -1766,13 +1767,17 @@ export class StellarChainService implements IChainService, OnModuleInit {
   private async fetchGroupTokenAmounts(groupUuids: string[]) {
     return this.prisma.beneficiaryGroupTokens.findMany({
       where: { groupId: { in: groupUuids }, isDisbursed: false },
-      select: { numberOfTokens: true, groupId: true },
+      select: { numberOfTokens: true, groupId: true, allocations: true },
     });
   }
 
   private computeBeneficiaryTokenDistribution(
     groups: any[],
-    tokens: { numberOfTokens: number; groupId: string }[]
+    tokens: {
+      numberOfTokens: number;
+      groupId: string;
+      allocations?: unknown;
+    }[]
   ): BeneficiaryCsvData[] {
     this.logger.debug(
       `Computing token distribution for ${groups.length} groups`
@@ -1785,11 +1790,26 @@ export class StellarChainService implements IChainService, OnModuleInit {
       const totalBeneficiaries = group._count?.groupedBeneficiaries;
       const tokenPerBeneficiary = totalTokens / totalBeneficiaries;
 
-      group.groupedBeneficiaries.forEach(({ Beneficiary }) => {
+      // Saved amounts are per person, so repeated member rows count once.
+      // Without them, keep the equal split over every row.
+      let members = group.groupedBeneficiaries;
+      let shares: Map<string, number> | undefined;
+      if (groupToken?.allocations) {
+        const unique = new Map<string, any>(
+          members.map((item) => [item.Beneficiary.uuid, item])
+        );
+        members = [...unique.values()];
+        shares = getAllocations(groupToken, [...unique.keys()]);
+      }
+
+      members.forEach(({ Beneficiary }) => {
         const phone = Beneficiary.pii?.phone || Beneficiary.phone || '';
         const walletAddress = Beneficiary.walletAddress;
         const name = Beneficiary.pii?.name || Beneficiary.name || walletAddress;
-        const amount = tokenPerBeneficiary;
+        const amount = shares
+          ? (shares.get(Beneficiary.uuid) as number)
+          : tokenPerBeneficiary;
+        if (shares && !amount) return;
 
         if (csvData[walletAddress]) {
           csvData[walletAddress].amount = (

@@ -49,6 +49,8 @@ export interface AddTokenToGroup {
   beneficiaryGroupId: string;
   numberOfTokens: number;
   totalTokensReserved: number;
+  // Must equal what suggest_allocation returns now; omit to split equally.
+  allocations?: { beneficiaryId: string; amount: number }[];
   title: string;
   user?: any;
   isPayoutIntegrated: boolean;
