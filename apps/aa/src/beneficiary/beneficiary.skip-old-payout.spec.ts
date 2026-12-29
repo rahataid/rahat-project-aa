@@ -49,13 +49,17 @@ describe('BeneficiaryService skipOldPayoutForRemaining', () => {
     service = new (BeneficiaryService as any)(
       prisma,
       settings,
-      {},
-      {},
-      {},
+      {}, // client
+      {}, // contractQueue
+      {}, // beneficiaryQueue
+      {}, // stellarSdpQueue
+      {}, // eventEmitter
       payoutService,
-      {},
-      {},
-      moduleRef
+      {}, // qrPdfService
+      {}, // sseService
+      moduleRef,
+      {}, // asyncQueueService
+      {} // approvalsService
     );
     settings.getPublic.mockResolvedValue({ value: { type: 'stellar' } });
     jest.spyOn(service, 'getOneGroup').mockResolvedValue({
@@ -96,11 +100,14 @@ describe('BeneficiaryService skipOldPayoutForRemaining', () => {
         payoutId: 'payout-1',
       }),
     ]);
-    expect(tx.payouts.update.mock.calls[0][0].data.extras).toMatchObject({
+    const { extras } = tx.payouts.update.mock.calls
+      .map(([args]) => args.data)
+      .find((data) => data.extras);
+    expect(extras).toMatchObject({
       skippedBy: 'admin',
       tokenReturn: { status: 'QUEUED' },
     });
-    expect(tx.payouts.update.mock.calls[0][0].data.extras.skippedAt).toBeTruthy();
+    expect(extras.skippedAt).toBeTruthy();
     expect(payoutService.checkAndCompletePayout).toHaveBeenCalledWith('payout-1');
     // DB marking is committed before the job is queued
     expect(order[order.length - 1]).toBe('chain.queue');

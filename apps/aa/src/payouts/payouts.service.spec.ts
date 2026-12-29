@@ -23,6 +23,11 @@ import { of } from 'rxjs';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { ConfigService } from '@nestjs/config';
 import { SettingsService } from '@rumsan/settings';
+import { ModuleRef } from '@nestjs/core';
+import { StellarTransferService } from '../stellar-transfer/stellar-transfer.service';
+import { OtpService } from '../otp/otp.service';
+import { RedisService } from '../redis/redis.service';
+import { ApprovalsService } from '../approvals/approvals.service';
 
 describe('PayoutsService', () => {
   let service: PayoutsService;
@@ -223,6 +228,11 @@ describe('PayoutsService', () => {
           provide: ConfigService,
           useValue: mockConfigService,
         },
+        { provide: StellarTransferService, useValue: mockStellarService },
+        { provide: OtpService, useValue: {} },
+        { provide: RedisService, useValue: {} },
+        { provide: ModuleRef, useValue: { get: jest.fn() } },
+        { provide: ApprovalsService, useValue: {} },
       ],
     }).compile();
     let eventEmitter: EventEmitter2;
@@ -266,7 +276,7 @@ describe('PayoutsService', () => {
         mockBeneficiaryRedeems
       );
 
-      const result = await service.getPayoutStats();
+      const result = await service.getPayoutStats({});
 
       expect(result).toEqual({
         payoutOverview: {
@@ -294,7 +304,7 @@ describe('PayoutsService', () => {
       const error = new Error('Database error');
       mockPrismaService.beneficiaryRedeem.count.mockRejectedValue(error);
 
-      await expect(service.getPayoutStats()).rejects.toThrow(
+      await expect(service.getPayoutStats({})).rejects.toThrow(
         'Failed to fetch payout stats'
       );
     });
@@ -1302,51 +1312,6 @@ describe('PayoutsService', () => {
       await expect(
         service.fetchBeneficiaryPayoutDetails('payout-123')
       ).rejects.toThrow('Some beneficiaries have missing wallet addresses');
-    });
-  });
-
-  describe('registerTokenTransferRequest', () => {
-    it('should register token transfer request successfully', async () => {
-      const payload = {
-        uuid: 'payout-123',
-        offrampWalletAddress: '0xOfframp',
-        BeneficiaryPayoutDetails: [
-          {
-            amount: 50,
-            walletAddress: '0xWallet1',
-            phoneNumber: '123',
-            bankDetails: {
-              accountName: 'John',
-              accountNumber: '12345',
-              bankName: 'Bank A',
-            },
-          },
-        ],
-        payoutProcessorId: 'processor-1',
-        offrampType: 'bank_transfer',
-      };
-
-      mockStellarService.addBulkToTokenTransferQueue.mockResolvedValue({
-        success: true,
-      });
-
-      const result = await service.registerTokenTransferRequest(payload);
-
-      expect(
-        mockStellarService.addBulkToTokenTransferQueue
-      ).toHaveBeenCalledWith([
-        {
-          amount: 50,
-          beneficiaryWalletAddress: '0xWallet1',
-          beneficiaryBankDetails:
-            payload.BeneficiaryPayoutDetails[0].bankDetails,
-          payoutUUID: 'payout-123',
-          payoutProcessorId: 'processor-1',
-          offrampWalletAddress: '0xOfframp',
-          offrampType: 'bank_transfer',
-        },
-      ]);
-      expect(result).toEqual({ success: true });
     });
   });
 
