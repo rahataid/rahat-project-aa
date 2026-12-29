@@ -43,6 +43,7 @@ import { StellarSponsorService } from '../stellar-sponsor/stellar-sponsor.servic
 import { getOtpHash } from '../utils/hash';
 import { AsyncQueueService } from '../queue/async-queue.service';
 import { ApprovalsService } from '../approvals/approvals.service';
+import { FormulaType, suggestAmounts } from '../allocation/formulas';
 
 const paginate: PaginatorTypes.PaginateFunction = paginator({ perPage: 20 });
 const BENEFICIARY_BATCH_SIZE = 500;
@@ -1207,6 +1208,80 @@ export class BeneficiaryService {
         }ms in request. Track via payout.extras.tokenReturn`
       );
     }
+  }
+
+  async suggestAllocation(payload: {
+    beneficiaryGroupId: string;
+    totalTokensReserved: number;
+  }) {
+    const { beneficiaryGroupId, totalTokensReserved } = payload;
+
+    const benfGroup = await this.prisma.beneficiaryGroups.findUnique({
+      where: { uuid: beneficiaryGroupId },
+    });
+
+    if (!benfGroup) {
+      this.logger.warn(`Beneficiary group not found: ${beneficiaryGroupId}`);
+      throw new RpcException({
+        message: 'Beneficiary group not found.',
+        code: 'BENEFICIARY_GROUP_NOT_FOUND',
+      });
+    }
+
+    const rows = await this.prisma.beneficiaryToGroup.findMany({
+      where: {
+        groupId: beneficiaryGroupId,
+        beneficiary: { deletedAt: null },
+      },
+      select: { beneficiary: { select: { uuid: true, extras: true } } },
+      // Fixed order so rounding leftovers land on the same people every time.
+      orderBy: { id: 'asc' },
+    });
+
+    const type = await this.getAllocationFormulaType();
+
+    const amounts = suggestAmounts(
+      rows.map((row) => row.beneficiary),
+      type,
+      totalTokensReserved
+    );
+    const allocations = Object.entries(amounts).map(
+      ([beneficiaryId, amount]) => ({ beneficiaryId, amount })
+    );
+
+    return {
+      allocations,
+      total: allocations.reduce((sum, a) => sum + a.amount, 0),
+    };
+  }
+
+  private async getAllocationFormulaType(): Promise<FormulaType> {
+    let value: any;
+    try {
+      ({ value } = await this.settingsService.getPublic('PROJECTINFO'));
+    } catch (error) {
+      // Only a setting that was never created means equal.
+      if (error?.message === `Public setting 'PROJECTINFO' not found`) {
+        return 'equal';
+      }
+      throw error;
+    }
+
+    // Key case depends on how PROJECTINFO was saved (settings.add uppercases).
+    const entry = Object.entries(value ?? {}).find(
+      ([key]) => key.toUpperCase() === 'ALLOCATION_FORMULA'
+    );
+    if (!entry) return 'equal';
+
+    const type = entry[1];
+    if (typeof type !== 'string' || !type) {
+      throw new RpcException({
+        message: 'PROJECTINFO ALLOCATION_FORMULA has no formula type.',
+        code: 'UNKNOWN_ALLOCATION_FORMULA',
+      });
+    }
+    // suggestAmounts rejects a type it does not know.
+    return type as FormulaType;
   }
 
   async reserveTokenToGroup(payload: AddTokenToGroup) {

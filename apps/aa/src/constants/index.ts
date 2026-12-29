@@ -79,6 +79,7 @@ export const JOBS = {
     ADD_GROUP: 'aa.jobs.beneficiary.addGroup',
     VALIDATE_TOKEN_ASSIGNMENT: 'aa.jobs.beneficiary.validate_token_assignment',
     RESERVE_TOKEN_TO_GROUP: 'aa.jobs.beneficiary.reserve_token_to_group',
+    SUGGEST_ALLOCATION: 'aa.jobs.beneficiary.suggest_allocation',
     GET_ALL_GROUPS: 'aa.jobs.beneficiary.getAllGroups',
     GET_ALL_GROUPS_BY_UUIDS: 'aa.jobs.beneficiary.getAllGroupsByUuids',
     GET_ONE_GROUP: 'aa.jobs.beneficiary.getOneGroup',

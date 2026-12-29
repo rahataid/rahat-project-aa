@@ -228,6 +228,17 @@ export class BeneficiaryController {
   }
 
   @MessagePattern({
+    cmd: JOBS.BENEFICIARY.SUGGEST_ALLOCATION,
+    uuid: process.env.PROJECT_ID,
+  })
+  async suggestAllocation(payload: {
+    beneficiaryGroupId: string;
+    totalTokensReserved: number;
+  }) {
+    return this.beneficiaryService.suggestAllocation(payload);
+  }
+
+  @MessagePattern({
     cmd: JOBS.BENEFICIARY.RESERVE_TOKEN_TO_GROUP,
     uuid: process.env.PROJECT_ID,
   })
