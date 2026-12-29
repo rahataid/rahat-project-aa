@@ -44,7 +44,7 @@ const suggest = async (
     Object.setPrototypeOf(ctx, BeneficiaryService.prototype),
     {
       beneficiaryGroupId: 'group-1',
-      totalTokensReserved: opts.total ?? 100,
+      totalTokensReserved: 'total' in opts ? opts.total : 100,
     }
   );
   return { result, ctx };
@@ -62,7 +62,7 @@ describe('BeneficiaryService.suggestAllocation', () => {
       total: 100,
     });
     expect(ctx.settingsService.getPublic).toHaveBeenCalledWith(
-      'PROJECTINFO'
+      'ALLOCATION_FORMULA_SETTINGS'
     );
     expect(ctx.prisma.beneficiaryToGroup.findMany).toHaveBeenCalledWith({
       where: { groupId: 'group-1', beneficiary: { deletedAt: null } },
@@ -71,27 +71,26 @@ describe('BeneficiaryService.suggestAllocation', () => {
     });
   });
 
-  it.each(['ALLOCATION_FORMULA', 'allocation_formula'])(
-    'uses the formula named by PROJECTINFO %s',
-    async (key) => {
-      const { result } = await suggest({
-        setting: { ACTIVE_YEAR: '2024', [key]: 'family_size' },
-      });
+  it('uses the family size formula without needing a total', async () => {
+    const { result } = await suggest({
+      total: undefined,
+      setting: {
+        type: 'family_size',
+        base_amount: 100,
+        base_family_members: 2,
+        extra_per_member: 10,
+        extra_amount: 5,
+      },
+    });
 
-      expect(result.allocations).toEqual([
-        { beneficiaryId: 'b1', amount: 75 },
-        { beneficiaryId: 'b2', amount: 25 },
-      ]);
-    }
-  );
-
-  it.each([
-    ['no formula key', { ACTIVE_YEAR: '2024' }],
-    ['a null value', null],
-  ])('splits equally when PROJECTINFO has %s', async (_, setting) => {
-    const { result } = await suggest({ setting });
-
-    expect(result.allocations.map((a) => a.amount)).toEqual([50, 50]);
+    // b1 has 3 members, b2 has none recorded
+    expect(result).toEqual({
+      allocations: [
+        { beneficiaryId: 'b1', amount: 115 },
+        { beneficiaryId: 'b2', amount: 105 },
+      ],
+      total: 220,
+    });
   });
 
   it('does not fall back to equal when reading the setting fails', async () => {
@@ -100,15 +99,13 @@ describe('BeneficiaryService.suggestAllocation', () => {
     ).rejects.toThrow('Connection lost');
   });
 
-  it.each([
-    ['a non-string formula', { ALLOCATION_FORMULA: 5 }],
-    ['an empty formula', { ALLOCATION_FORMULA: '' }],
-    ['an unknown formula', { ALLOCATION_FORMULA: 'by_land' }],
-  ])('rejects %s', async (_, setting) => {
-    const error = await suggest({ setting }).catch((e) => e);
+  it('rejects a setting it cannot use', async () => {
+    const error = await suggest({ setting: { type: 'family_size' } }).catch(
+      (e) => e
+    );
 
-    expect(error.getError?.()).toMatchObject({
-      code: 'UNKNOWN_ALLOCATION_FORMULA',
+    expect(error.getError()).toMatchObject({
+      code: 'INVALID_ALLOCATION_FORMULA_SETTINGS',
     });
   });
 

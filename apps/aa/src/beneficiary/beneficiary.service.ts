@@ -43,7 +43,11 @@ import { StellarSponsorService } from '../stellar-sponsor/stellar-sponsor.servic
 import { getOtpHash } from '../utils/hash';
 import { AsyncQueueService } from '../queue/async-queue.service';
 import { ApprovalsService } from '../approvals/approvals.service';
-import { FormulaType, suggestAmounts } from '../allocation/formulas';
+import {
+  AllocationFormula,
+  parseFormula,
+  suggestAmounts,
+} from '../allocation/formulas';
 
 const paginate: PaginatorTypes.PaginateFunction = paginator({ perPage: 20 });
 const BENEFICIARY_BATCH_SIZE = 500;
@@ -1212,7 +1216,7 @@ export class BeneficiaryService {
 
   async suggestAllocation(payload: {
     beneficiaryGroupId: string;
-    totalTokensReserved: number;
+    totalTokensReserved?: number;
   }) {
     const { beneficiaryGroupId, totalTokensReserved } = payload;
 
@@ -1238,11 +1242,11 @@ export class BeneficiaryService {
       orderBy: { id: 'asc' },
     });
 
-    const type = await this.getAllocationFormulaType();
+    const formula = await this.getAllocationFormula();
 
     const amounts = suggestAmounts(
       rows.map((row) => row.beneficiary),
-      type,
+      formula,
       totalTokensReserved
     );
     const allocations = Object.entries(amounts).map(
@@ -1255,33 +1259,19 @@ export class BeneficiaryService {
     };
   }
 
-  private async getAllocationFormulaType(): Promise<FormulaType> {
-    let value: any;
+  private async getAllocationFormula(): Promise<AllocationFormula> {
+    const name = 'ALLOCATION_FORMULA_SETTINGS';
+    let value: unknown;
     try {
-      ({ value } = await this.settingsService.getPublic('PROJECTINFO'));
+      ({ value } = await this.settingsService.getPublic(name));
     } catch (error) {
       // Only a setting that was never created means equal.
-      if (error?.message === `Public setting 'PROJECTINFO' not found`) {
-        return 'equal';
+      if (error?.message === `Public setting '${name}' not found`) {
+        return { type: 'equal' };
       }
       throw error;
     }
-
-    // Key case depends on how PROJECTINFO was saved (settings.add uppercases).
-    const entry = Object.entries(value ?? {}).find(
-      ([key]) => key.toUpperCase() === 'ALLOCATION_FORMULA'
-    );
-    if (!entry) return 'equal';
-
-    const type = entry[1];
-    if (typeof type !== 'string' || !type) {
-      throw new RpcException({
-        message: 'PROJECTINFO ALLOCATION_FORMULA has no formula type.',
-        code: 'UNKNOWN_ALLOCATION_FORMULA',
-      });
-    }
-    // suggestAmounts rejects a type it does not know.
-    return type as FormulaType;
+    return parseFormula(value);
   }
 
   async reserveTokenToGroup(payload: AddTokenToGroup) {
