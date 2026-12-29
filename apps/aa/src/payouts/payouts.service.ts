@@ -1931,6 +1931,11 @@ export class PayoutsService {
               [sort]: order,
             },
           }),
+          include: {
+            Beneficiary: true,
+            Vendor: true,
+            payout: true,
+          },
         };
 
         const logs = await paginate(
