@@ -17,6 +17,26 @@ export function getAllocations(
   );
 }
 
+// What each of `wallets` may return to the distribution wallet. Only amounts above
+// 0 are listed: a wallet that is left out returns nothing.
+export function getReturnAmounts(
+  reservation: { numberOfTokens: number; allocations?: unknown },
+  members: { uuid: string; walletAddress: string }[],
+  wallets: string[]
+): Record<string, number> {
+  const shares = getAllocations(
+    reservation,
+    members.map((member) => member.uuid)
+  );
+  const returning = new Set(wallets);
+
+  return Object.fromEntries(
+    members
+      .filter((m) => returning.has(m.walletAddress) && shares.get(m.uuid)! > 0)
+      .map((m) => [m.walletAddress, shares.get(m.uuid)!])
+  );
+}
+
 // A submitted list must be exactly what was computed: one entry per member.
 export function assertAllocationsMatch(
   input: { beneficiaryId: string; amount: number }[],

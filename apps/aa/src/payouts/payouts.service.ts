@@ -62,7 +62,10 @@ import {
 import { parseJsonField } from '../utils/parseJsonFields';
 import { format } from 'date-fns';
 import { AppService } from '../app/app.service';
-import { getAllocations } from '../allocation/allocation';
+import {
+  getAllocations,
+  getReturnAmounts,
+} from '../allocation/allocation';
 import { lastValueFrom } from 'rxjs';
 import { getFormattedTimeDiff } from '../utils/date';
 import { EventEmitter2, OnEvent } from '@nestjs/event-emitter';
@@ -3375,8 +3378,22 @@ export class PayoutsService {
     );
 
     // calculating the amount of tokens to be returned from each wallet address
-    const amountPerWallet =
-      beneficiaryGroupToken?.numberOfTokens / walletAddressWithGroupId.length;
+    const returnCap = beneficiaryGroupToken.allocations
+      ? {
+          amountByWallet: getReturnAmounts(
+            beneficiaryGroupToken,
+            beneficiaryGroup.map((item) => ({
+              uuid: item.beneficiaryId,
+              walletAddress: item.beneficiary.walletAddress,
+            })),
+            walletForReturn
+          ),
+        }
+      : {
+          amountPerWallet:
+            beneficiaryGroupToken.numberOfTokens /
+            walletAddressWithGroupId.length,
+        };
 
     // extras.cancelledBy marks this payout as cancelled — syncPayoutStatus and
     // checkAndCompletePayout treat it as terminal and never auto-recompute it,
@@ -3431,7 +3448,7 @@ export class PayoutsService {
         await chain.queueReturnTokens({
           payoutUuid: payout.uuid,
           wallets: walletForReturn,
-          amountPerWallet,
+          ...returnCap,
         });
       } catch (err: any) {
         // Redis down etc. — don't block the reservation; surface on the payout for ops.

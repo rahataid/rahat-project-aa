@@ -113,6 +113,40 @@ describe('BeneficiaryService skipOldPayoutForRemaining', () => {
     expect(order[order.length - 1]).toBe('chain.queue');
   });
 
+  it('returns each wallet its own saved amount', async () => {
+    // b-GONE left the group after the reservation; W4 joined after it
+    (service.getOneGroup as jest.Mock).mockResolvedValue({
+      name: 'G',
+      groupedBeneficiaries: ['W1', 'W2', 'W3', 'W4'].map((w) => ({
+        Beneficiary: { uuid: `b-${w}`, walletAddress: w },
+      })),
+    });
+    prisma.beneficiaryGroupTokens.findMany.mockResolvedValue([
+      {
+        numberOfTokens: 155,
+        allocations: { 'b-W1': 50, 'b-W2': 70, 'b-W3': 30, 'b-GONE': 5 },
+        payout: openPayout(),
+      },
+    ]);
+
+    await service.skipOldPayoutForRemaining(GROUP);
+
+    expect(chain.queueReturnTokens.mock.calls[0][0]).toStrictEqual({
+      payoutUuid: 'payout-1',
+      wallets: ['W2', 'W3', 'W4'],
+      amountByWallet: { W2: 70, W3: 30 },
+    });
+    expect(
+      tx.beneficiaryRedeem.createMany.mock.calls[0][0].data.map((r: any) => [
+        r.beneficiaryWalletAddress,
+        r.amount,
+      ])
+    ).toEqual([
+      ['W3', 30],
+      ['W4', 0],
+    ]);
+  });
+
   it('uses bulk statements for 1000 beneficiaries (no per-row transaction loop)', async () => {
     const wallets = Array.from({ length: 1000 }, (_, i) => `W${i}`);
     (service.getOneGroup as jest.Mock).mockResolvedValue({

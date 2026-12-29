@@ -1,7 +1,11 @@
+import { Keypair } from '@rahataid/stellar';
 import { SdpClient } from '@rahataid/stellar-sdp';
+import { StellarClient } from 'libs/stellar/src/client';
+import { of } from 'rxjs';
 import { StellarChainService } from './stellar-chain.service';
 
 jest.mock('@rahataid/stellar-sdp', () => ({ SdpClient: jest.fn() }));
+jest.mock('libs/stellar/src/client', () => ({ StellarClient: jest.fn() }));
 
 describe('StellarChainService token return (chunked)', () => {
   const prisma: any = {
@@ -66,6 +70,54 @@ describe('StellarChainService token return (chunked)', () => {
     expect(tokenReturn).toMatchObject({ status: 'COMPLETED', completedChunks: [0], failedChunks: [] });
   });
 
+  it('puts in each chunk only its own wallets amounts, and caps old workers at 0', async () => {
+    const wallets = Array.from({ length: 30 }, (_, i) => `W${i}`);
+
+    await service.queueReturnTokens({
+      payoutUuid: 'p1',
+      wallets,
+      amountByWallet: { W0: 70, W29: 30, GONE: 5 },
+    });
+
+    const [first, second] = queue.addBulk.mock.calls[0][0];
+    expect(first.data.amountByWallet).toEqual({ W0: 70 });
+    expect(second.data.amountByWallet).toEqual({ W29: 30 });
+    // a worker still on the old code reads only amountPerWallet: absent would mean whole balance
+    expect(first.data.amountPerWallet).toBe(0);
+  });
+
+  it('leaves a job without saved amounts exactly as before', async () => {
+    await service.queueReturnTokens({ payoutUuid: 'p1', wallets: ['W1'], amountPerWallet: 10 });
+
+    expect(queue.addBulk.mock.calls[0][0][0].data).toStrictEqual({
+      payoutUuid: 'p1',
+      wallets: ['W1'],
+      amountPerWallet: 10,
+      chunkIndex: 0,
+      totalChunks: 1,
+    });
+  });
+
+  it('hands the per-wallet map to the transfer, on every attempt', async () => {
+    const spy = jest
+      .spyOn(service, 'returnTokensToDistributionWallet')
+      .mockResolvedValue([]);
+    const job = {
+      payoutUuid: 'p1',
+      wallets: ['W1', 'W2'],
+      amountPerWallet: 0,
+      amountByWallet: { W1: 70 },
+    };
+
+    await service.processReturnTokens(job, false);
+    await service.processReturnTokens(job, true);
+
+    expect(spy.mock.calls).toEqual([
+      [['W1', 'W2'], { W1: 70 }],
+      [['W1', 'W2'], { W1: 70 }],
+    ]);
+  });
+
   it('is PROCESSING until every chunk has reported', async () => {
     jest.spyOn(service, 'returnTokensToDistributionWallet').mockResolvedValue([]);
 
@@ -112,6 +164,68 @@ describe('StellarChainService token return (chunked)', () => {
     ).rejects.toThrow('no secret');
 
     expect(tokenReturn).toMatchObject({ status: 'FAILED', failedChunks: [0], error: 'no secret' });
+  });
+});
+
+describe('StellarChainService.returnTokensToDistributionWallet caps', () => {
+  const [a, b, c, d] = [0, 1, 2, 3].map(() => Keypair.random());
+  const sponsor = Keypair.random();
+  const send = jest.fn();
+  let service: any;
+  let wallets: string[];
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    wallets = [a, b, c, d].map((k) => k.publicKey());
+    (StellarClient as unknown as jest.Mock).mockImplementation(() => ({
+      sponsorPublicKey: sponsor.publicKey(),
+      getBalance: jest.fn().mockResolvedValue('500'),
+      sendFromSponsoredBatch: send,
+    }));
+    send.mockResolvedValue({ hash: 'H' });
+    service = new (StellarChainService as any)({}, {}, {}, {}, {}, {}, {}, {}, {});
+    service.client = {
+      send: () => of([a, b, c, d].map((k) => ({ address: k.publicKey(), privateKey: k.secret() }))),
+    };
+    service.getDisbursementSettings = jest.fn().mockResolvedValue({
+      STELLAR_DISBURSMENT_MODE: 'DIRECT',
+      STELLAR_DISTRUBUTION_WALLET_SECRET: sponsor.secret(),
+    });
+    service.getFromSettings = jest.fn().mockResolvedValue({});
+  });
+
+  const sent = () =>
+    Object.fromEntries(
+      send.mock.calls
+        .flatMap(([items]) => items)
+        .map((i: any) => [Keypair.fromSecret(i.secret).publicKey(), i.amount])
+    );
+
+  it('sends nothing from a wallet that is missing, 0 or negative in the map', async () => {
+    const results = await service.returnTokensToDistributionWallet(wallets, {
+      [wallets[0]]: 70,
+      [wallets[2]]: 0,
+      [wallets[3]]: -5,
+    });
+
+    expect(sent()).toEqual({ [wallets[0]]: '70.0000000' });
+    expect(results.filter((r: any) => r.amount === '0')).toHaveLength(3);
+  });
+
+  it('sends nothing at all for an empty map', async () => {
+    await service.returnTokensToDistributionWallet(wallets, {});
+
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it('still applies one number to every wallet, and no cap means the whole balance', async () => {
+    await service.returnTokensToDistributionWallet([wallets[0]], 10);
+    await service.returnTokensToDistributionWallet([wallets[1]]);
+
+    expect(sent()).toEqual({
+      [wallets[0]]: '10.0000000',
+      [wallets[1]]: '500.0000000',
+    });
   });
 });
 

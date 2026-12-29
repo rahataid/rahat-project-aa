@@ -51,6 +51,7 @@ import {
 import {
   assertAllocationsMatch,
   getAllocations,
+  getReturnAmounts,
 } from '../allocation/allocation';
 
 const paginate: PaginatorTypes.PaginateFunction = paginator({ perPage: 20 });
@@ -1071,7 +1072,13 @@ export class BeneficiaryService {
       t.payout &&
       t.payout.status !== 'COMPLETED' &&
       !(t.payout.extras as any)?.skippedAt
-        ? [{ payout: t.payout, numberOfTokens: t.numberOfTokens }]
+        ? [
+            {
+              payout: t.payout,
+              numberOfTokens: t.numberOfTokens,
+              allocations: t.allocations,
+            },
+          ]
         : []
     );
 
@@ -1090,15 +1097,18 @@ export class BeneficiaryService {
     );
 
     const group = await this.getOneGroup(groupUuid as UUID);
-    const wallets: string[] = (group.groupedBeneficiaries ?? [])
-      .map((d: any) => d?.Beneficiary?.walletAddress)
-      .filter(Boolean);
+    const members: { uuid: string; walletAddress: string }[] = (
+      group.groupedBeneficiaries ?? []
+    )
+      .map((d: any) => d?.Beneficiary)
+      .filter((b: any) => b?.walletAddress);
+    const wallets = members.map((m) => m.walletAddress);
 
     const chain = this.moduleRef.get(StellarChainService, { strict: false });
     const PAID = ['COMPLETED', 'FIAT_TRANSACTION_COMPLETED'];
     const skippedAt = new Date().toISOString();
 
-    for (const { payout, numberOfTokens } of openPayouts) {
+    for (const { payout, numberOfTokens, allocations } of openPayouts) {
       const startedAt = Date.now();
       const redeems = payout.beneficiaryRedeem;
       // per-beneficiary amount of the old reservation; caps the return so tokens from the
@@ -1112,8 +1122,17 @@ export class BeneficiaryService {
           .map((r) => r.beneficiaryWalletAddress)
       );
       const remaining = wallets.filter((w) => !paid.has(w));
+      const amountByWallet = allocations
+        ? getReturnAmounts(
+            { numberOfTokens, allocations },
+            members,
+            remaining
+          )
+        : undefined;
       this.logger.log(
-        `[SkipOldPayout] payout=${payout.uuid} step 2/4 ${wallets.length} beneficiaries: ${paid.size} already paid (kept), ${remaining.length} remaining (to cancel + return); old reservation ${numberOfTokens} tokens => cap ${amountPerWallet}/wallet`
+        `[SkipOldPayout] payout=${payout.uuid} step 2/4 ${wallets.length} beneficiaries: ${paid.size} already paid (kept), ${remaining.length} remaining (to cancel + return); old reservation ${numberOfTokens} tokens => cap ${
+          amountByWallet ? 'saved amount' : amountPerWallet
+        }/wallet`
       );
 
       const skipInfo = { skipReason: 'skipOldPayoutForRemaining', skippedAt };
@@ -1152,7 +1171,9 @@ export class BeneficiaryService {
             await tx.beneficiaryRedeem.createMany({
               data: missing.map((w) => ({
                 beneficiaryWalletAddress: w,
-                amount: Math.round(amountPerWallet),
+                amount: amountByWallet
+                  ? amountByWallet[w] ?? 0
+                  : Math.round(amountPerWallet),
                 transactionType:
                   payout.type === 'VENDOR'
                     ? ('VENDOR_REIMBURSEMENT' as const)
@@ -1195,7 +1216,7 @@ export class BeneficiaryService {
         await chain.queueReturnTokens({
           payoutUuid: payout.uuid,
           wallets: remaining,
-          amountPerWallet,
+          ...(amountByWallet ? { amountByWallet } : { amountPerWallet }),
         });
       } catch (err: any) {
         // Redis down etc. — don't block the reservation; surface on the payout for ops.

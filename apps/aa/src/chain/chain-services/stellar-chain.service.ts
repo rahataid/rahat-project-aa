@@ -53,6 +53,8 @@ export interface ReturnTokensJobData {
   wallets: string[];
   // old per-beneficiary amount; caps each return so new-reservation tokens stay put
   amountPerWallet?: number;
+  // saved per-beneficiary amounts; wins over amountPerWallet, unlisted wallets return nothing
+  amountByWallet?: Record<string, number>;
   chunkIndex?: number;
   totalChunks?: number;
 }
@@ -1070,10 +1072,12 @@ export class StellarChainService implements IChainService, OnModuleInit {
    * payout can't duplicate chunks that are still waiting.
    */
   async queueReturnTokens(payload: ReturnTokensJobData): Promise<void> {
-    const { payoutUuid, wallets, amountPerWallet } = payload;
+    const { payoutUuid, wallets, amountPerWallet, amountByWallet } = payload;
     const chunks = chunkArray(wallets, RETURN_TOKENS_CHUNK_SIZE);
     this.logger.debug(
-      `[ReturnTokens] payout=${payoutUuid} QUEUE ${wallets.length} wallet(s) -> ${chunks.length} job(s) of <=${RETURN_TOKENS_CHUNK_SIZE}, cap=${amountPerWallet}/wallet`
+      `[ReturnTokens] payout=${payoutUuid} QUEUE ${wallets.length} wallet(s) -> ${chunks.length} job(s) of <=${RETURN_TOKENS_CHUNK_SIZE}, cap=${
+        amountByWallet ? 'per-wallet' : `${amountPerWallet}/wallet`
+      }`
     );
     if (!chunks.length) {
       await this.setTokenReturnState(payoutUuid, {
@@ -1100,7 +1104,17 @@ export class StellarChainService implements IChainService, OnModuleInit {
         data: {
           payoutUuid,
           wallets: chunk,
-          amountPerWallet,
+          ...(amountByWallet
+            ? {
+                amountByWallet: Object.fromEntries(
+                  chunk
+                    .filter((w) => w in amountByWallet)
+                    .map((w) => [w, amountByWallet[w]])
+                ),
+                // a worker on older code only reads this; without it, it takes the whole balance
+                amountPerWallet: 0,
+              }
+            : { amountPerWallet }),
           chunkIndex,
           totalChunks: chunks.length,
         } as ReturnTokensJobData,
@@ -1130,7 +1144,13 @@ export class StellarChainService implements IChainService, OnModuleInit {
     payload: ReturnTokensJobData,
     isLastAttempt = true
   ): Promise<void> {
-    const { payoutUuid, wallets, amountPerWallet, chunkIndex = 0 } = payload;
+    const {
+      payoutUuid,
+      wallets,
+      amountPerWallet,
+      amountByWallet,
+      chunkIndex = 0,
+    } = payload;
     const totalChunks = payload.totalChunks ?? 1;
 
     const payout = await this.prisma.payouts.findUnique({
@@ -1170,7 +1190,7 @@ export class StellarChainService implements IChainService, OnModuleInit {
     try {
       const results = await this.returnTokensToDistributionWallet(
         pending,
-        amountPerWallet
+        amountByWallet ?? amountPerWallet
       );
       const at = new Date().toISOString();
       await Promise.all(
@@ -1295,7 +1315,8 @@ export class StellarChainService implements IChainService, OnModuleInit {
 
   /**
    * Sends each wallet's token balance back to the distribution wallet, capped at
-   * `maxAmountPerWallet` when given (so tokens from a newer reservation are never taken).
+   * `cap` when given (so tokens from a newer reservation are never taken): one number for
+   * every wallet, or a map per wallet where an unlisted wallet returns nothing.
    * DIRECT mode: the local distribution wallet is both destination and fee payer.
    * SDP mode: destination is the SDP distribution account (from the SDP API); we hold
    * no secret for it, so the sponsor wallet pays the fee. Beneficiaries never pay.
@@ -1303,7 +1324,7 @@ export class StellarChainService implements IChainService, OnModuleInit {
    */
   async returnTokensToDistributionWallet(
     walletAddresses: string[],
-    maxAmountPerWallet?: number
+    cap?: number | Record<string, number>
   ): Promise<
     { walletAddress: string; amount: string; txHash?: string; error?: string }[]
   > {
@@ -1344,7 +1365,7 @@ export class StellarChainService implements IChainService, OnModuleInit {
         disbursementSettings.STELLAR_DISBURSMENT_MODE
       } to=${destination} feePayer=${client.sponsorPublicKey} wallets=${
         walletAddresses.length
-      } cap=${maxAmountPerWallet ?? 'none'}`
+      } cap=${typeof cap === 'object' ? JSON.stringify(cap) : cap ?? 'none'}`
     );
 
     const secrets: { address: string; privateKey: string }[] =
@@ -1387,10 +1408,10 @@ export class StellarChainService implements IChainService, OnModuleInit {
             );
           }
           const balance = parseFloat(await client.getBalance(walletAddress));
+          const limit =
+            typeof cap === 'object' ? cap[walletAddress] ?? 0 : cap;
           const sendable =
-            maxAmountPerWallet === undefined
-              ? balance
-              : Math.min(balance, maxAmountPerWallet);
+            limit === undefined ? balance : Math.min(balance, limit);
           if (sendable > 0)
             toSend.push({ walletAddress, secret, amount: sendable.toFixed(7) });
           else results.push({ walletAddress, amount: '0' });
