@@ -169,6 +169,7 @@ model BeneficiaryGroupTokens {
 
   title          String
   numberOfTokens Int    @default(0)
+  allocations    Json?
 
   status      String  @default("NOT_DISBURSED")
   isDisbursed Boolean @default(false)
