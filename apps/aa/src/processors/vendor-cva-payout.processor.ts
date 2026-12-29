@@ -17,6 +17,7 @@ import { getOtpHash } from '../utils/hash';
 import { OtpService } from '../otp/otp.service';
 import { Prisma } from '@prisma/client';
 import { ApprovalsService } from '../approvals/approvals.service';
+import { getAllocations } from '../allocation/allocation';
 
 @Processor(BQUEUE.VENDOR_CVA)
 @Injectable()
@@ -98,20 +99,17 @@ export class VendorOfflinePayoutProcessor {
         VendorOfflinePayoutProcessor.name
       );
 
-      // Calculate amount per beneficiary (total amount divided by number of beneficiaries)
-      const totalAmount = parseFloat(data.amount);
-      const amountPerBeneficiary = totalAmount / beneficiaries.length;
-
-      this.logger.log(
-        `Total amount: ${data.amount}, Beneficiaries: ${beneficiaries.length}, Amount per beneficiary: ${amountPerBeneficiary}`,
-        VendorOfflinePayoutProcessor.name
+      const { payees, amountByUuid } = this.resolvePayees(
+        beneficiaryGroupTokens,
+        beneficiaries,
+        data.amount
       );
 
       const redeemLogPayloads: Prisma.BeneficiaryRedeemCreateManyInput[] =
-        beneficiaries.map((beneficiary) => ({
+        payees.map((beneficiary) => ({
           beneficiaryWalletAddress: beneficiary.walletAddress,
 
-          amount: amountPerBeneficiary,
+          amount: amountByUuid.get(beneficiary.uuid),
           transactionType: 'VENDOR_REIMBURSEMENT',
           status: 'PENDING',
           isCompleted: false,
@@ -210,20 +208,17 @@ export class VendorOfflinePayoutProcessor {
         VendorOfflinePayoutProcessor.name
       );
 
-      // Calculate amount per beneficiary (total amount divided by number of beneficiaries)
-      const totalAmount = parseFloat(data.amount);
-      const amountPerBeneficiary = totalAmount / beneficiaries.length;
-
-      this.logger.log(
-        `Total amount: ${data.amount}, Beneficiaries: ${beneficiaries.length}, Amount per beneficiary: ${amountPerBeneficiary}`,
-        VendorOfflinePayoutProcessor.name
+      const { payees, amountByUuid } = this.resolvePayees(
+        beneficiaryGroupTokens,
+        beneficiaries,
+        data.amount
       );
 
       // Send OTP to all beneficiaries in the group
       const result = await this.sendOtpToGroupDirect(
-        beneficiaries,
+        payees,
         payout.payoutProcessorId,
-        amountPerBeneficiary.toString(),
+        amountByUuid,
         payout.uuid // Pass the payout UUID
       );
 
@@ -363,14 +358,56 @@ export class VendorOfflinePayoutProcessor {
     }
   }
 
+  // Who a vendor job pays, and how much. Without saved amounts the job total is
+  // divided equally. With them the job total must match, and a member with no
+  // saved amount (joined after the reservation) is not paid.
+  private resolvePayees<T extends { uuid: string }>(
+    reservation: {
+      uuid: string;
+      numberOfTokens: number;
+      allocations?: unknown;
+    },
+    beneficiaries: T[],
+    jobAmount: string
+  ): { payees: T[]; amountByUuid: Map<string, number> } {
+    const total = parseFloat(jobAmount);
+
+    if (!reservation.allocations) {
+      const share = total / beneficiaries.length;
+      return {
+        payees: beneficiaries,
+        amountByUuid: new Map(beneficiaries.map((b) => [b.uuid, share])),
+      };
+    }
+
+    // includes people who have since left the group
+    const savedTotal = Object.values(
+      reservation.allocations as Record<string, number>
+    ).reduce((sum, amount) => sum + amount, 0);
+    if (total !== savedTotal) {
+      throw new Error(
+        `Job amount ${jobAmount} does not match the saved amounts (${savedTotal}) of reservation ${reservation.uuid}`
+      );
+    }
+
+    const amountByUuid = getAllocations(
+      reservation,
+      beneficiaries.map((b) => b.uuid)
+    );
+    return {
+      payees: beneficiaries.filter((b) => amountByUuid.get(b.uuid) > 0),
+      amountByUuid,
+    };
+  }
+
   private async sendOtpToGroupDirect(
     beneficiaries: any[],
     vendorUuid: string,
-    amount?: string,
+    amountByUuid: Map<string, number>,
     payoutUuid?: string
   ) {
     this.logger.log(
-      `Sending OTP to ${beneficiaries.length} beneficiaries for vendor ${vendorUuid} with amount: ${amount}`,
+      `Sending OTP to ${beneficiaries.length} beneficiaries for vendor ${vendorUuid}`,
       VendorOfflinePayoutProcessor.name
     );
 
@@ -395,6 +432,7 @@ export class VendorOfflinePayoutProcessor {
           );
           continue;
         }
+        const amount = String(amountByUuid.get(beneficiary.uuid));
         const beneficiaryAmount = parseInt(amount);
         if (isNaN(beneficiaryAmount) || beneficiaryAmount <= 0) {
           this.logger.warn(

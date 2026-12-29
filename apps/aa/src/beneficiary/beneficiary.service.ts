@@ -2516,6 +2516,29 @@ export class BeneficiaryService {
         (benf) => benf.beneficiaryId
       );
 
+      if (activeToken.allocations) {
+        const idsByAmount = new Map<number, string[]>();
+        for (const [id, amount] of getAllocations(activeToken, benfIds)) {
+          // no saved amount: joined after the reservation
+          if (amount <= 0) continue;
+          idsByAmount.set(amount, [...(idsByAmount.get(amount) ?? []), id]);
+        }
+
+        await this.prisma.$transaction(
+          [...idsByAmount].map(([amount, ids]) =>
+            this.prisma.beneficiary.updateMany({
+              where: { uuid: { in: ids } },
+              data: { benTokens: { increment: amount } },
+            })
+          )
+        );
+
+        this.logger.log(
+          `Updated beneficiary tokens with saved amounts for group ${groupUuid}.`
+        );
+        return;
+      }
+
       const tokensPerBeneficiary = Math.floor(
         activeToken.numberOfTokens / beneficiaryGroup.beneficiaries.length
       );

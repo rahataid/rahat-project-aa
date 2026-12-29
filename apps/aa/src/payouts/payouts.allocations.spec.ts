@@ -468,6 +468,11 @@ describe('members with no saved amount', () => {
   it.each([
     ['online', paidAB, {}],
     ['manual', manualAB, manual],
+    [
+      'vendor',
+      [redeem(70, 'COMPLETED'), redeem(30, 'COMPLETED')],
+      { type: 'VENDOR' },
+    ],
   ])(
     '%s payout completes without them on every path',
     async (_name, redeems, extra) => {
@@ -486,7 +491,7 @@ describe('members with no saved amount', () => {
 
   it.each([
     ['nothing is saved', null, 'FSP'],
-    ['the payout is VENDOR', saved, 'VENDOR'],
+    ['nothing is saved on a VENDOR payout', null, 'VENDOR'],
   ])('is still counted when %s', async (_name, allocations, type) => {
     const redeems =
       type === 'FSP'

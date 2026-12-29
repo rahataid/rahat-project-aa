@@ -36,10 +36,9 @@ export type PayoutWithRelations = Payouts & {
   beneficiaryRedeem: { status: string; amount?: number }[];
 };
 
-// Members an FSP payout with saved amounts pays: someone who joined after the
-// reservation has none. Null when nothing is saved (or VENDOR): count everyone.
+// Members a payout with saved amounts pays: someone who joined after the
+// reservation has none. Null when nothing is saved: count everyone.
 export function countPayableMembers(payout: {
-  type: string;
   beneficiaryGroupToken?: {
     allocations?: unknown;
     beneficiaryGroup?: { beneficiaries?: any[] };
@@ -47,7 +46,7 @@ export function countPayableMembers(payout: {
 }): number | null {
   const token = payout.beneficiaryGroupToken;
   const saved = token?.allocations as Record<string, number> | null | undefined;
-  if (payout.type !== 'FSP' || !saved) return null;
+  if (!saved) return null;
 
   return token.beneficiaryGroup.beneficiaries.filter(
     (b) => saved[b.beneficiaryId] > 0
