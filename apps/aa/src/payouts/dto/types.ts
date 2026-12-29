@@ -179,11 +179,13 @@ export interface PayoutWithBeneficiaryDetails {
   uuid: string;
   beneficiaryGroupToken: {
     numberOfTokens: number;
+    allocations?: unknown;
     isDisbursed: boolean;
     uuid: string;
     beneficiaryGroup: {
       uuid: string;
       beneficiaries: Array<{
+        beneficiaryId: string;
         beneficiary?: {
           walletAddress?: string;
           phone?: string;

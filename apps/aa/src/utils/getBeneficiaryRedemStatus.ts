@@ -23,16 +23,36 @@ export type PayoutWithRelations = Payouts & {
     uuid: string;
     status: string;
     numberOfTokens: number;
+    allocations?: unknown;
     isDisbursed: boolean;
     createdBy: string;
     beneficiaryGroup?: {
+      beneficiaries?: { beneficiaryId: string }[];
       _count?: {
         beneficiaries: number;
       };
     };
   } | null;
-  beneficiaryRedeem: { status: string }[];
+  beneficiaryRedeem: { status: string; amount?: number }[];
 };
+
+// Members an FSP payout with saved amounts pays: someone who joined after the
+// reservation has none. Null when nothing is saved (or VENDOR): count everyone.
+export function countPayableMembers(payout: {
+  type: string;
+  beneficiaryGroupToken?: {
+    allocations?: unknown;
+    beneficiaryGroup?: { beneficiaries?: any[] };
+  } | null;
+}): number | null {
+  const token = payout.beneficiaryGroupToken;
+  const saved = token?.allocations as Record<string, number> | null | undefined;
+  if (payout.type !== 'FSP' || !saved) return null;
+
+  return token.beneficiaryGroup.beneficiaries.filter(
+    (b) => saved[b.beneficiaryId] > 0
+  ).length;
+}
 
 export function calculatePayoutStatus(
   payout: PayoutWithRelations
@@ -55,7 +75,9 @@ export function calculatePayoutStatus(
   const redeemCount = redeemStatuses.length;
 
   const beneficiariesCount =
-    payout.beneficiaryGroupToken?.beneficiaryGroup?._count?.beneficiaries || 0;
+    countPayableMembers(payout) ??
+    (payout.beneficiaryGroupToken?.beneficiaryGroup?._count?.beneficiaries ||
+      0);
   const expectedCount =
     payout.type === 'FSP' && payout.payoutProcessorId !== 'manual-bank-transfer' ? beneficiariesCount * 2 : beneficiariesCount;
 

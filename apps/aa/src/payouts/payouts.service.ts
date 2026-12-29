@@ -53,6 +53,7 @@ import { OtpService } from '../otp/otp.service';
 import { getOtpHash, verifyOtpHash } from '../utils/hash';
 import {
   calculatePayoutStatus,
+  countPayableMembers,
   isPayoutClosed,
   REDEEM_PAID_STATUSES,
   PayoutWithRelations,
@@ -61,6 +62,7 @@ import {
 import { parseJsonField } from '../utils/parseJsonFields';
 import { format } from 'date-fns';
 import { AppService } from '../app/app.service';
+import { getAllocations } from '../allocation/allocation';
 import { lastValueFrom } from 'rxjs';
 import { getFormattedTimeDiff } from '../utils/date';
 import { EventEmitter2, OnEvent } from '@nestjs/event-emitter';
@@ -80,6 +82,16 @@ const paginate: PaginatorTypes.PaginateFunction = paginator({ perPage: 10 });
 export const ONE_TOKEN_VALUE = 1;
 
 const PAYOUT_CACHE_KEY_PREFIX = 'payout:progress:';
+
+// Displayed total of a part-paid payout whose reservation has saved amounts
+const sumPaidAmounts = (
+  redeems: { status: string; amount?: number }[],
+  paidStatus: string
+) =>
+  redeems.reduce(
+    (sum, r) => (r.status === paidStatus ? sum + r.amount : sum),
+    0
+  ) * ONE_TOKEN_VALUE;
 
 @Injectable()
 export class PayoutsService {
@@ -457,9 +469,15 @@ export class PayoutsService {
           } for ${beneficiaryGroupTokens.beneficiaryGroup.name}, with ${
             beneficiaryGroupTokens?.beneficiaryGroup.beneficiaries.length
           } beneficiaries with Rs ${
-            (beneficiaryGroupTokens?.numberOfTokens * ONE_TOKEN_VALUE) /
-            beneficiaryGroupTokens?.beneficiaryGroup.beneficiaries.length
-          } each`,
+            beneficiaryGroupTokens.allocations
+              ? `${
+                  beneficiaryGroupTokens.numberOfTokens * ONE_TOKEN_VALUE
+                } in total`
+              : `${
+                  (beneficiaryGroupTokens?.numberOfTokens * ONE_TOKEN_VALUE) /
+                  beneficiaryGroupTokens?.beneficiaryGroup.beneficiaries.length
+                } each`
+          }`,
           group: 'Payout',
           projectId: projectId,
           notify: true,
@@ -777,6 +795,7 @@ export class PayoutsService {
               uuid: true,
               status: true,
               numberOfTokens: true,
+              allocations: true,
               isDisbursed: true,
               createdBy: true,
               beneficiaryGroup: {
@@ -785,6 +804,7 @@ export class PayoutsService {
                   tokensReserved: {
                     select: {
                       numberOfTokens: true,
+                      allocations: true,
                       isDisbursed: true,
                       payoutId: true,
                       id: true,
@@ -800,6 +820,7 @@ export class PayoutsService {
                   groupPurpose: true,
                   id: true,
                   uuid: true,
+                  beneficiaries: { select: { beneficiaryId: true } },
                   _count: {
                     select: { beneficiaries: true },
                   },
@@ -808,7 +829,7 @@ export class PayoutsService {
             },
           },
           beneficiaryRedeem: {
-            select: { status: true },
+            select: { status: true, amount: true },
           },
         },
         orderBy: { createdAt: 'desc' },
@@ -840,13 +861,18 @@ export class PayoutsService {
             };
           }
 
+          const { allocations } = eachPayout.beneficiaryGroupToken;
           const cacheKey = `${PAYOUT_CACHE_KEY_PREFIX}${eachPayout.uuid}`;
-          const cached = await this.redisService.get<{
-            completedCount: number;
-            totalBeneficiaries: number;
-            totalSuccessAmount: number;
-            status: string;
-          }>(cacheKey);
+          // The progress cache adds failed transfers too, so with saved
+          // amounts the total always comes from the redeems.
+          const cached = allocations
+            ? null
+            : await this.redisService.get<{
+                completedCount: number;
+                totalBeneficiaries: number;
+                totalSuccessAmount: number;
+                status: string;
+              }>(cacheKey);
 
           if (cached) {
             this.logger.debug(
@@ -866,6 +892,13 @@ export class PayoutsService {
           if (calculatedStatus === 'COMPLETED') {
             totalSuccessAmount =
               eachPayout.beneficiaryGroupToken.numberOfTokens * ONE_TOKEN_VALUE;
+          } else if (allocations) {
+            totalSuccessAmount = sumPaidAmounts(
+              beneficiaryRedeem,
+              eachPayout.type === 'FSP'
+                ? 'FIAT_TRANSACTION_COMPLETED'
+                : 'COMPLETED'
+            );
           } else if (eachPayout.type === 'FSP') {
             const successRequests = eachPayout.beneficiaryRedeem.filter(
               (redeem) => redeem.status === 'FIAT_TRANSACTION_COMPLETED'
@@ -903,6 +936,11 @@ export class PayoutsService {
         })
       );
 
+      // member ids were loaded for counting only
+      enrichedData.forEach((payout: any) => {
+        delete payout.beneficiaryGroupToken?.beneficiaryGroup?.beneficiaries;
+      });
+
       this.logger.log(
         `Successfully fetched and synced ${enrichedData.length} payouts`
       );
@@ -938,10 +976,14 @@ export class PayoutsService {
             uuid: true,
             status: true,
             numberOfTokens: true,
+            allocations: true,
             isDisbursed: true,
             createdBy: true,
             beneficiaryGroup: {
-              select: { _count: { select: { beneficiaries: true } } },
+              select: {
+                beneficiaries: { select: { beneficiaryId: true } },
+                _count: { select: { beneficiaries: true } },
+              },
             },
           },
         },
@@ -1186,6 +1228,7 @@ export class PayoutsService {
       if (isPayoutTriggered) {
         if (isCompleted) {
           totalSuccessRequests =
+            countPayableMembers(payout) ??
             payout.beneficiaryGroupToken.beneficiaryGroup._count.beneficiaries;
         } else {
           const count =
@@ -1244,8 +1287,15 @@ export class PayoutsService {
         ...payout,
         hasFailedPayoutRequests:
           payout.type === 'VENDOR' ? false : totalFailedPayoutRequests > 0,
-        totalSuccessAmount:
-          totalSuccessRequests * ONE_TOKEN_VALUE * eachBenfTokenCount,
+        // a completed payout shows the reserved total either way
+        totalSuccessAmount: !payout.beneficiaryGroupToken?.allocations
+          ? totalSuccessRequests * ONE_TOKEN_VALUE * eachBenfTokenCount
+          : isCompleted
+          ? payout.beneficiaryGroupToken.numberOfTokens * ONE_TOKEN_VALUE
+          : sumPaidAmounts(
+              payout.beneficiaryRedeem,
+              payout.type === 'FSP' ? 'FIAT_TRANSACTION_COMPLETED' : 'COMPLETED'
+            ),
         totalSuccessRequests,
         totalFailedPayoutRequests,
         payoutGap,
@@ -1310,6 +1360,9 @@ export class PayoutsService {
     }
   ): Promise<boolean> {
     const extras = payout.extras as { paymentProviderType?: string } | null;
+    const memberCount =
+      countPayableMembers(payout) ??
+      payout.beneficiaryGroupToken?.beneficiaryGroup?.beneficiaries?.length;
     if (
       payout.type === 'VENDOR' ||
       (payout.type === 'FSP' &&
@@ -1317,17 +1370,14 @@ export class PayoutsService {
     ) {
       return (
         payout.beneficiaryRedeem.length > 0 &&
-        payout.beneficiaryRedeem.length ===
-          payout.beneficiaryGroupToken.beneficiaryGroup.beneficiaries.length &&
+        payout.beneficiaryRedeem.length === memberCount &&
         payout.beneficiaryRedeem.every((r) => r.isCompleted)
       );
     }
 
     return (
       payout.beneficiaryRedeem.length > 0 &&
-      payout.beneficiaryRedeem.length ===
-        payout.beneficiaryGroupToken.beneficiaryGroup.beneficiaries.length *
-          2 &&
+      payout.beneficiaryRedeem.length === memberCount * 2 &&
       payout.beneficiaryRedeem.every((r) => r.isCompleted)
     );
   }
@@ -1402,13 +1452,24 @@ export class PayoutsService {
     const numberOfTokensToTransfer =
       payout.beneficiaryGroupToken.numberOfTokens /
       payout.beneficiaryGroupToken.beneficiaryGroup.beneficiaries.length;
+    const { allocations } = payout.beneficiaryGroupToken as {
+      allocations?: unknown;
+    };
+    const saved = getAllocations(
+      payout.beneficiaryGroupToken as { numberOfTokens: number },
+      payout.beneficiaryGroupToken.beneficiaryGroup.beneficiaries.map(
+        (b) => b.beneficiaryId
+      )
+    );
 
     // Extract the wallet addresses and bank-details from each beneficiary
     const BeneficiaryPayoutDetails =
       payout.beneficiaryGroupToken.beneficiaryGroup.beneficiaries
         .map((benfToGroup) => {
           return {
-            amount: numberOfTokensToTransfer,
+            amount: allocations
+              ? saved.get(benfToGroup.beneficiaryId)
+              : numberOfTokensToTransfer,
             walletAddress: benfToGroup.beneficiary?.walletAddress,
             phoneNumber:
               benfToGroup.beneficiary?.phone ||
@@ -1436,10 +1497,16 @@ export class PayoutsService {
       });
     }
 
+    // Someone who joined after the reservation has no saved amount: don't queue
+    // a zero transfer for them.
+    const payable = allocations
+      ? BeneficiaryPayoutDetails.filter((b) => b.amount > 0)
+      : BeneficiaryPayoutDetails;
+
     this.logger.log(
-      `Successfully fetched ${BeneficiaryPayoutDetails.length} wallet addresses for payout with UUID: '${uuid}'`
+      `Successfully fetched ${payable.length} wallet addresses for payout with UUID: '${uuid}'`
     );
-    return BeneficiaryPayoutDetails;
+    return payable;
   }
 
   /**
@@ -1493,6 +1560,14 @@ export class PayoutsService {
           totalBeneficiariesInGroup
         : 0;
 
+    const { allocations } = payout.beneficiaryGroupToken;
+    // keyed by who has an open redeem, so someone who has since left the group
+    // keeps their saved amount
+    const saved = getAllocations(
+      payout.beneficiaryGroupToken,
+      beneficiariesWithIncompleteRedeems.map((b) => b.uuid)
+    );
+
     // Format beneficiaries to match BeneficiaryPayoutDetails structure
     const formattedBeneficiaries: BeneficiaryPayoutDetails[] =
       beneficiariesWithIncompleteRedeems
@@ -1502,7 +1577,11 @@ export class PayoutsService {
           }
 
           return {
-            amount: numberOfTokensToTransfer,
+            // without saved amounts, keep the equal share even for someone
+            // who has since left the group
+            amount: allocations
+              ? saved.get(beneficiary.uuid)
+              : numberOfTokensToTransfer,
             walletAddress: beneficiary.walletAddress,
             phoneNumber:
               beneficiary.phone ||
@@ -2448,12 +2527,12 @@ export class PayoutsService {
     this.validateMatchedBeneficiaries(verificationResult, matchBy);
 
     const fieldOfficerAddress = await this.getFieldOfficerWalletAddress();
-    const tokenAmount = this.calculateTokenAmountPerBeneficiary(payout);
+    const amountByWallet = this.getAmountByWallet(payout, beneficiaries);
 
     await this.processTokenTransfers(
       verificationResult.matched,
       fieldOfficerAddress,
-      tokenAmount
+      amountByWallet
     );
 
     this.logger.log(
@@ -2782,16 +2861,18 @@ export class PayoutsService {
   }
 
   /**
-   * Calculates token amount per beneficiary
+   * Token amount for each wallet with an open redeem. The amounts come from
+   * fetchBeneficiariesWithIncompleteRedeems (saved allocation, else equal
+   * split), which also covers people who have since left the group.
    */
-  private calculateTokenAmountPerBeneficiary(
-    payout: PayoutWithBeneficiaryDetails
-  ): string {
-    const totalTokens = payout.beneficiaryGroupToken.numberOfTokens;
-    const beneficiaryCount =
-      payout.beneficiaryGroupToken.beneficiaryGroup.beneficiaries.length;
+  private getAmountByWallet(
+    payout: PayoutWithBeneficiaryDetails,
+    beneficiaries: BeneficiaryPayoutDetails[]
+  ): Map<string, number> {
+    const { allocations, beneficiaryGroup } = payout.beneficiaryGroupToken;
 
-    if (beneficiaryCount === 0) {
+    // the equal split divides by the current members
+    if (!allocations && beneficiaryGroup.beneficiaries.length === 0) {
       throw new RpcException({
         message:
           'Payout verification failed: Cannot calculate token amount - no beneficiaries found',
@@ -2799,13 +2880,7 @@ export class PayoutsService {
       });
     }
 
-    const tokenAmountPerBeneficiary = totalTokens / beneficiaryCount;
-    this.logger.log(
-      `Calculated token amount per beneficiary: ${tokenAmountPerBeneficiary} ` +
-        `(${totalTokens} total tokens / ${beneficiaryCount} beneficiaries)`
-    );
-
-    return tokenAmountPerBeneficiary.toString();
+    return new Map(beneficiaries.map((b) => [b.walletAddress, b.amount]));
   }
 
   /**
@@ -2814,8 +2889,20 @@ export class PayoutsService {
   private async processTokenTransfers(
     matchedRows: EnrichedManualPayoutRow[],
     fieldOfficerAddress: string,
-    tokenAmount: string
+    amountByWallet: Map<string, number>
   ): Promise<void> {
+    // Check every row before any of them is completed or queued. Outside the
+    // try below, which would swallow the error and fall through to EVM.
+    for (const row of matchedRows) {
+      const wallet = row.beneficiary!.walletAddress;
+      if (!(amountByWallet.get(wallet) > 0)) {
+        throw new RpcException({
+          message: `Payout verification failed: No token amount for wallet '${wallet}'`,
+          code: 'PAYOUT_VERIFY_CANNOT_CALCULATE_TOKEN_AMOUNT',
+        });
+      }
+    }
+
     // Manual bank transfer is off-chain fiat: complete redeems DB-only.
     try {
       const chainSettings = await this.settingService.getPublic(
@@ -2825,7 +2912,7 @@ export class PayoutsService {
         await this.completeStellarManualPayoutRedeems(
           matchedRows,
           fieldOfficerAddress,
-          tokenAmount
+          amountByWallet
         );
         return;
       }
@@ -2838,7 +2925,7 @@ export class PayoutsService {
     const transfers = matchedRows.map((row) => ({
       beneficiaryWalletAddress: row.beneficiary!.walletAddress,
       vendorWalletAddress: fieldOfficerAddress,
-      amount: tokenAmount,
+      amount: String(amountByWallet.get(row.beneficiary!.walletAddress)),
       date: row['Date'],
       approvalDate: row['Approval Date'],
     }));
@@ -2870,9 +2957,9 @@ export class PayoutsService {
   private async completeStellarManualPayoutRedeems(
     matchedRows: EnrichedManualPayoutRow[],
     fieldOfficerAddress: string,
-    tokenAmount: string
+    amountByWallet: Map<string, number>
   ): Promise<void> {
-    // Guard 2: Stellar field officer must be G...56; amount must be positive int.
+    // Guard 2: Stellar field officer must be G...56; amounts must be positive ints.
     if (
       typeof fieldOfficerAddress !== 'string' ||
       fieldOfficerAddress.length !== 56 ||
@@ -2883,12 +2970,18 @@ export class PayoutsService {
         code: 'PAYOUT_VERIFY_FIELD_OFFICER_ADDRESS_NOT_CONFIGURED',
       });
     }
-    const parsedAmount = parseInt(tokenAmount);
-    if (!Number.isSafeInteger(parsedAmount) || parsedAmount <= 0) {
-      throw new RpcException({
-        message: `Payout verification failed: Invalid token amount '${tokenAmount}'`,
-        code: 'PAYOUT_VERIFY_CANNOT_CALCULATE_TOKEN_AMOUNT',
-      });
+    const amounts = new Map<string, number>();
+    for (const row of matchedRows) {
+      const wallet = row.beneficiary!.walletAddress;
+      const tokenAmount = String(amountByWallet.get(wallet));
+      const parsedAmount = parseInt(tokenAmount);
+      if (!Number.isSafeInteger(parsedAmount) || parsedAmount <= 0) {
+        throw new RpcException({
+          message: `Payout verification failed: Invalid token amount '${tokenAmount}'`,
+          code: 'PAYOUT_VERIFY_CANNOT_CALCULATE_TOKEN_AMOUNT',
+        });
+      }
+      amounts.set(wallet, parsedAmount);
     }
 
     this.logger.log(
@@ -2897,6 +2990,7 @@ export class PayoutsService {
     for (const row of matchedRows) {
       const beneficiaryWalletAddress = row.beneficiary!.walletAddress;
       const payoutId = row.payoutId;
+      const parsedAmount = amounts.get(beneficiaryWalletAddress);
       try {
         // Guard 1+4: only INITIATED + incomplete; skip already COMPLETED (idempotent).
         const alreadyCompleted = await this.prisma.beneficiaryRedeem.findFirst({
@@ -3026,6 +3120,7 @@ export class PayoutsService {
           beneficiaryGroupToken: {
             select: {
               numberOfTokens: true,
+              allocations: true,
               status: true,
               beneficiaryGroup: {
                 select: {
@@ -3082,6 +3177,10 @@ export class PayoutsService {
         const payoutType = redeemLog.payout?.type;
 
         const actualBudget = (() => {
+          if (log.beneficiaryGroupToken?.allocations) {
+            return (redeemLog.amount || 0) * ONE_TOKEN_VALUE;
+          }
+
           const totalTokens = log?.beneficiaryGroupToken?.numberOfTokens || 0;
 
           const beneficiaryCount =
