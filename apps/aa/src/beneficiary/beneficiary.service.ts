@@ -1290,9 +1290,9 @@ export class BeneficiaryService {
     try {
       ({ value } = await this.settingsService.getPublic(name));
     } catch (error) {
-      // Only a setting that was never created means equal.
+      // A setting that was never created means equal; other errors don't.
       if (error?.message === `Public setting '${name}' not found`) {
-        return { type: 'equal' };
+        return parseFormula(undefined);
       }
       throw error;
     }

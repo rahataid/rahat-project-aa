@@ -1,4 +1,4 @@
-import { parseFormula, suggestAmounts, AllocationFormula } from './formulas';
+import { parseFormula, suggestAmounts } from './formulas';
 
 const members = (...sizes: unknown[]) =>
   sizes.map((size, i) => ({
@@ -6,13 +6,15 @@ const members = (...sizes: unknown[]) =>
     extras: { total_number_of_family_members: size },
   }));
 
-const family: AllocationFormula = {
+const settings = {
   type: 'family_size',
-  baseAmount: 100,
-  baseFamilyMembers: 4,
-  extraPerMember: 10,
-  extraAmount: 5,
+  base_amount: 100,
+  base_family_members: 4,
+  extra_per_member: 10,
+  extra_amount: 5,
 };
+const family = parseFormula(settings);
+const equal = parseFormula({ type: 'equal' });
 
 const codeOf = (fn: () => unknown) => {
   try {
@@ -25,9 +27,11 @@ const codeOf = (fn: () => unknown) => {
 
 describe('suggestAmounts', () => {
   it('splits a total equally, leftovers in member order', () => {
-    expect(
-      suggestAmounts(members(1, 5, 9), { type: 'equal' }, 100)
-    ).toEqual({ b1: 34, b2: 33, b3: 33 });
+    expect(suggestAmounts(members(1, 5, 9), equal, 100)).toEqual({
+      b1: 34,
+      b2: 33,
+      b3: 33,
+    });
   });
 
   it('adds extra for every member above the base family', () => {
@@ -58,15 +62,14 @@ describe('suggestAmounts', () => {
   });
 
   it('rejects settings that give a beneficiary nothing', () => {
-    expect(
-      codeOf(() =>
-        suggestAmounts(members(1), {
-          ...family,
-          baseAmount: 0,
-          extraAmount: 0,
-        })
-      )
-    ).toBe('INVALID_ALLOCATION_FORMULA_SETTINGS');
+    const nothing = parseFormula({
+      ...settings,
+      base_amount: 0,
+      extra_amount: 0,
+    });
+    expect(codeOf(() => suggestAmounts(members(1), nothing))).toBe(
+      'INVALID_ALLOCATION_FORMULA_SETTINGS'
+    );
   });
 
   it.each([
@@ -74,57 +77,45 @@ describe('suggestAmounts', () => {
     ['a total that is not a whole number', 10.5],
     ['no total', undefined],
   ])('rejects an equal split with %s', (_, total) => {
-    expect(
-      codeOf(() =>
-        suggestAmounts(members(1, 1, 1), { type: 'equal' }, total)
-      )
-    ).toBe('ALLOCATION_TOTAL_TOO_SMALL');
+    expect(codeOf(() => suggestAmounts(members(1, 1, 1), equal, total))).toBe(
+      'ALLOCATION_TOTAL_TOO_SMALL'
+    );
   });
 });
 
 describe('parseFormula', () => {
-  const stored = {
-    type: 'family_size',
-    base_amount: 100,
-    base_family_members: 4,
-    extra_per_member: 10,
-    extra_amount: 5,
-  };
-
-  it('reads the family size parameters', () => {
-    expect(parseFormula(stored)).toEqual(family);
-  });
-
   // settings.add uppercases keys, and numbers may be typed as strings
   it('accepts uppercased keys and numeric strings', () => {
-    expect(
-      parseFormula({
-        TYPE: 'family_size',
-        BASE_AMOUNT: '100',
-        BASE_FAMILY_MEMBERS: '4',
-        EXTRA_PER_MEMBER: '10',
-        EXTRA_AMOUNT: '5',
-      })
-    ).toEqual(family);
+    const stored = parseFormula({
+      TYPE: 'family_size',
+      BASE_AMOUNT: '100',
+      BASE_FAMILY_MEMBERS: '4',
+      EXTRA_PER_MEMBER: '10',
+      EXTRA_AMOUNT: '5',
+    });
+    expect(suggestAmounts(members(6), stored)).toEqual({ b1: 125 });
   });
 
   it('defaults extra_amount to 0', () => {
-    const { extra_amount, ...rest } = stored;
-    expect(parseFormula(rest)).toEqual({ ...family, extraAmount: 0 });
+    const { extra_amount, ...rest } = settings;
+    expect(suggestAmounts(members(6), parseFormula(rest))).toEqual({
+      b1: 120,
+    });
   });
 
-  it('needs no parameters for equal', () => {
-    expect(parseFormula({ type: 'equal' })).toEqual({ type: 'equal' });
+  it.each([
+    undefined,
+    null,
+    {},
+    { type: 5 },
+    { type: 'land_size' },
+    { type: 'toString' },
+  ])('splits equally for %p', (value) => {
+    expect(suggestAmounts(members(1, 9), parseFormula(value), 10)).toEqual({
+      b1: 5,
+      b2: 5,
+    });
   });
-
-  it.each([null, {}, { type: 5 }, { type: 'land_size' }])(
-    'rejects the type in %p',
-    (value) => {
-      expect(codeOf(() => parseFormula(value))).toBe(
-        'UNKNOWN_ALLOCATION_FORMULA'
-      );
-    }
-  );
 
   it.each([
     ['base_amount', undefined],
@@ -133,7 +124,8 @@ describe('parseFormula', () => {
     ['extra_amount', 'abc'],
     ['base_amount', ''],
   ])('rejects %s = %p', (key, value) => {
-    expect(codeOf(() => parseFormula({ ...stored, [key]: value }))).toBe(
+    const formula = parseFormula({ ...settings, [key]: value });
+    expect(codeOf(() => suggestAmounts(members(1), formula))).toBe(
       'INVALID_ALLOCATION_FORMULA_SETTINGS'
     );
   });
