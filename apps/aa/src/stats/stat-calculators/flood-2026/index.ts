@@ -104,11 +104,15 @@ const report = (
   },
 });
 
+// Older records hold total_family_members; newer ones are stored as family_size.
+const peopleIn = (r: BeneficiaryExtrasRecord) =>
+  r?.extras?.total_family_members ?? r?.extras?.family_size;
+
 const householdSize = (records: BeneficiaryExtrasRecord[]) => {
   const sizes = ['1', '2', '3', '4', '5', '6', '7', '8+'];
   const buckets = sizes.map((id) => ({ id, count: 0 }));
   for (const r of records) {
-    const n = count(r?.extras?.total_family_members);
+    const n = count(peopleIn(r));
     if (n && Number.isInteger(n)) buckets[Math.min(n, 8) - 1].count++;
   }
   const answered = buckets.reduce((s, b) => s + b.count, 0);
@@ -150,7 +154,10 @@ const populationByAgeAndGender = (records: BeneficiaryExtrasRecord[]) => {
 
 const SECTION_A: StatCalculator[] = [
   report('FLOOD26_HOUSEHOLD_KPIS', (records) => {
-    const people = sums(records, { PEOPLE: 'total_family_members' });
+    const people = sums(
+      records.map((r) => ({ extras: { PEOPLE: peopleIn(r) } })),
+      { PEOPLE: 'PEOPLE' }
+    );
     return (
       people && {
         ...people,

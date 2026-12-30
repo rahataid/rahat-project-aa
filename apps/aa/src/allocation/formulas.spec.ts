@@ -57,6 +57,25 @@ describe('suggestAmounts', () => {
     );
   });
 
+  it.each([
+    ['family_size', { family_size: '6' }, 125],
+    [
+      'family_size over the older field',
+      { family_size: 6, total_number_of_family_members: 9 },
+      125,
+    ],
+    [
+      'the older field when family_size is unusable',
+      { family_size: '5-7', total_number_of_family_members: 6 },
+      125,
+    ],
+    ['number_of_family_members', { number_of_family_members: '6' }, 125],
+  ])('reads %s', (_, extras, amount) => {
+    expect(suggestAmounts([{ uuid: 'b1', extras }], family)).toEqual({
+      b1: amount,
+    });
+  });
+
   it('returns nothing for a group without members', () => {
     expect(suggestAmounts([], family)).toEqual({});
   });

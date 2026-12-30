@@ -108,6 +108,18 @@ describe('FLOOD_2026 calculators', () => {
     });
   });
 
+  it('counts household size from family_size on newer records', async () => {
+    const stats = await runAll([
+      { extras: { total_family_members: '4' } },
+      { extras: { family_size: 3 } },
+    ]);
+    expect(stats.FLOOD26_HOUSEHOLD_KPIS.buckets).toEqual([
+      { id: 'HOUSEHOLDS', count: 2 },
+      { id: 'PEOPLE', count: 7 },
+    ]);
+    expect(stats.FLOOD26_HOUSEHOLD_SIZE).toMatchObject({ answered: 2 });
+  });
+
   it('sums household and age/gender counts', async () => {
     const stats = await runAll(records);
     expect(stats.FLOOD26_HOUSEHOLD_KPIS.buckets).toEqual([

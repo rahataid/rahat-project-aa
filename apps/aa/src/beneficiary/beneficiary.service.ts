@@ -41,6 +41,7 @@ import { ModuleRef } from '@nestjs/core';
 import { StellarChainService } from '../chain/chain-services/stellar-chain.service';
 import { StellarSponsorService } from '../stellar-sponsor/stellar-sponsor.service';
 import { getOtpHash } from '../utils/hash';
+import { withFamilySize } from '../utils/family-size';
 import { AsyncQueueService } from '../queue/async-queue.service';
 import { ApprovalsService } from '../approvals/approvals.service';
 import {
@@ -252,7 +253,7 @@ export class BeneficiaryService {
     this.logger.debug('Creating beneficiary');
     const { isVerified, ...rest } = dto;
     const rdata = await this.rsprisma.beneficiary.create({
-      data: rest,
+      data: { ...rest, extras: withFamilySize(rest.extras) },
     });
     this.logger.log(`Beneficiary created: ${rdata.uuid}`);
     this.eventEmitter.emit(EVENTS.BENEFICIARY_CREATED);
@@ -267,7 +268,10 @@ export class BeneficiaryService {
     );
 
     const processedBeneficiaries = beneficiaries.map(
-      ({ isVerified, ...rest }) => rest
+      ({ isVerified, ...rest }) => ({
+        ...rest,
+        extras: withFamilySize(rest.extras),
+      })
     );
 
     const rdata = await this.rsprisma.beneficiary.createMany({
@@ -286,7 +290,7 @@ export class BeneficiaryService {
       `Creating many beneficiaries, count: ${dto?.length ?? 'unknown'}`
     );
     const rdata = await this.rsprisma.beneficiary.createMany({
-      data: dto,
+      data: dto?.map((b) => ({ ...b, extras: withFamilySize(b.extras) })),
       skipDuplicates: true,
     });
 
@@ -575,7 +579,10 @@ export class BeneficiaryService {
     this.logger.debug(`Updating beneficiary id: ${id}`);
     const rdata = await this.rsprisma.beneficiary.update({
       where: { id: id },
-      data: { ...updateBeneficiaryDto },
+      data: {
+        ...updateBeneficiaryDto,
+        extras: withFamilySize(updateBeneficiaryDto.extras),
+      },
     });
 
     this.logger.log(`Beneficiary updated: ${rdata.uuid}`);
@@ -665,7 +672,7 @@ export class BeneficiaryService {
           uuid,
           walletAddress,
           phone,
-          extras,
+          extras: withFamilySize(extras),
           gender,
           createdAt,
           updatedAt,
@@ -2688,7 +2695,9 @@ export class BeneficiaryService {
         return 'Transaction started';
       },
       CREATE: async () => {
-        await this.prisma.beneficiary.create({ data: payload });
+        await this.prisma.beneficiary.create({
+          data: { ...payload, extras: withFamilySize(payload?.extras) },
+        });
         return 'Beneficiary created';
       },
       PREPARE: async () => {
@@ -2823,10 +2832,11 @@ export class BeneficiaryService {
           }
 
           const existingExtras = existingBeneficiary?.extras as any;
+          const incomingExtras = withFamilySize(benf.extras);
           const extras =
             existingExtras?.stellarSponsored === true
-              ? { ...benf.extras, stellarSponsored: true }
-              : benf.extras;
+              ? { ...incomingExtras, stellarSponsored: true }
+              : incomingExtras;
 
           await tx.beneficiary.upsert({
             where: { uuid: benf.uuid },

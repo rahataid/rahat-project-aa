@@ -1,4 +1,5 @@
 import { RpcException } from '@nestjs/microservices';
+import { readFamilySize } from '../utils/family-size';
 import { StoredAllocations } from './allocation';
 
 type Member = { uuid: string; extras?: unknown };
@@ -48,13 +49,8 @@ const familySize: Formula = (members, settings) => {
   const extraAmount = readWholeNumber(settings, 'extra_amount', 0);
 
   return members.map(({ extras }) => {
-    const size = Math.floor(
-      Number((extras as any)?.total_number_of_family_members)
-    );
     // Unknown or smaller families get nothing extra, never a deduction.
-    const additional = Number.isFinite(size)
-      ? Math.max(size - baseMembers, 0)
-      : 0;
+    const additional = Math.max((readFamilySize(extras) ?? 0) - baseMembers, 0);
     const amount = baseAmount + additional * extraPerMember + extraAmount;
 
     if (amount <= 0) {
