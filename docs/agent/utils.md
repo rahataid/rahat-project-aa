@@ -10,6 +10,7 @@ Biggest undocumented module by line count (~1900 lines) precisely because every 
 | `getBeneficiaryRedemStatus.ts` | `calculatePayoutStatus` + `REDEEM_COMPLETED_STATUSES`/`REDEEM_PAID_STATUSES` — the single place that maps a set of `BeneficiaryRedeem` rows to an overall payout status. Any new redemption status must be added here, not re-derived locally in a service. |
 | `utility.ts` | Grab-bag of small pure helpers: `chunkArray` (batching — used throughout chain/queue code), `lowerCaseObjectKeys`, `generateRandomTxHash` (test/dev fixtures), `normalizeRequiredFields`, `parseValueForPrisma` (settings value coercion by `dataType`) |
 | `parseJsonFields.ts` | `parseJsonField` — safe JSON-field parsing from Prisma `Json` columns |
+| `family-size.ts` | `withFamilySize` (on every beneficiary write) and `readFamilySize` (formula, statistics) — the one place for family size key names; see [beneficiary-and-vendors.md](./beneficiary-and-vendors.md) |
 | `validPhone.ts` | `isValidPhone` — the one phone-format validator; DTOs validating a phone field should use this, not a bespoke regex |
 | `web3.ts` | `createContractInstance` / `createContractInstanceSign` / `getContractByName` / `getWalletFromPrivateKey` — ethers.js contract/wallet bootstrapping from settings-stored addresses/ABIs. Used by `fundallocation.service.ts` and other EVM-adjacent code that isn't routed through `IChainService` (contract read/write for non-disbursement operations). |
 | `bank.ts` | `CIPS_BANK` list + `getBankId`/`getBankName` — static bank directory for the FSP/CIPS offramp integration (payouts-and-offramp.md) |
@@ -25,4 +26,4 @@ Biggest undocumented module by line count (~1900 lines) precisely because every 
 
 If you're about to write a new helper, check this table first — phone validation, redeem-status rollup, media normalization, and the core-call wrapper all already exist and are depended on by multiple modules; a second implementation of any of these is exactly the kind of "new variable" [coding-patterns.md](./coding-patterns.md) warns against.
 
-_Last updated: 2026-10-15_
+_Last updated: 2026-12-30_

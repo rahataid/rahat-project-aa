@@ -10,6 +10,10 @@ Each calculator folder (`flood/`, `heat-wave/`) exports an array of small, singl
 
 **Adding a new project/hazard variant** (per the inline comment in `resolve.ts`): create a sibling folder next to `flood/`/`heat-wave/`, compose `COMMON_CALCULATORS` (or a subset) plus new calculators in its own `index.ts`, register the result under a new key in `STAT_TYPE_REGISTRY`. Nothing else in the file changes — this is the extension point, same spirit as `chain-service.registry.ts`'s pattern for a new chain.
 
+## Family size
+
+`TOTAL_NUMBER_FAMILY_MEMBERS` (common) sums `readFamilySize(extras)`. The flood 2026 household KPIs and size distribution read `extras.total_family_members`, falling back to `extras.family_size`, which is all that newer records hold. See [beneficiary-and-vendors.md](./beneficiary-and-vendors.md).
+
 ## Supporting aggregation helpers
 
 Calculators lean on generic helpers in `utils/index.ts` (`mapAgeGroupCounts`, `countBySSAType`, `generateLocationStats`, `extractLatLng`, etc. — see [utils.md](./utils.md)) rather than each calculator rolling its own grouping/counting logic. A new calculator that needs "count rows by X" should check there first.

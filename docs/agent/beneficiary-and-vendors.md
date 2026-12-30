@@ -16,10 +16,18 @@ Before any disbursement, funds are **reserved** against a `BeneficiaryGroup`:
 
 `aa.jobs.beneficiary.suggest_allocation` takes `{ beneficiaryGroupId, totalTokensReserved? }` and returns `{ allocations: [{ beneficiaryId, amount }], total }` without saving anything. The formula comes from the `ALLOCATION_FORMULA_SETTINGS` setting; the formulas are in `allocation/formulas.ts`.
 
-- `family_size`: `base_amount + (members - base_family_members) * extra_per_member + extra_amount` for each beneficiary; `total` is the sum and `totalTokensReserved` is ignored. `members` is `extras.total_number_of_family_members`; missing, invalid or below the base adds nothing.
-- `equal` (or no setting): splits `totalTokensReserved` in whole numbers, leftovers in member order.
+- `family_size`: `base_amount + (members - base_family_members) * extra_per_member + extra_amount` for each beneficiary; `total` is the sum and `totalTokensReserved` is ignored. `members` is the family size (see below); missing, invalid or below the base adds nothing.
+- `equal` (also when there is no setting, or its type is missing or unknown): splits `totalTokensReserved` in whole numbers, leftovers in member order.
 
-Errors: `BENEFICIARY_GROUP_NOT_FOUND`, `UNKNOWN_ALLOCATION_FORMULA`, `INVALID_ALLOCATION_FORMULA_SETTINGS`, `ALLOCATION_TOTAL_TOO_SMALL`.
+Errors: `BENEFICIARY_GROUP_NOT_FOUND`, `INVALID_ALLOCATION_FORMULA_SETTINGS`, `ALLOCATION_TOTAL_TOO_SMALL`.
+
+### Family size in `extras`
+
+The one key is `extras.family_size`, the same in core (rahat-platform) and here. `utils/family-size.ts` holds the rule, and core keeps its own copy in `libs/sdk/src/utils/family-size.ts`; add any new name to both.
+
+- **Accepted names** (case, spaces and punctuation ignored; first usable one wins): `family_size`, `total_number_of_family_members`, `number_of_family_members`, `total_family_members`, `no_of_family_members`, `family_members_size`, `family_members`, `household_size`.
+- **Writes:** every beneficiary save that takes `extras` from outside, including group sync, runs `withFamilySize`. A whole number above 0 is stored as `family_size`, replacing the other names that hold one. Anything else (`"5-7"`, a list of names) stays as it came.
+- **Existing records:** not migrated. `readFamilySize` reads the older names, and a record switches to `family_size` when it is next saved with its extras.
 
 ### Saving allocations on reserve (`reserveTokenToGroup`)
 
