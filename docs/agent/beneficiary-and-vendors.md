@@ -12,6 +12,25 @@ Before any disbursement, funds are **reserved** against a `BeneficiaryGroup`:
 - The reservation (`beneficiaryGroupTokens` row) and, if `isPayoutIntegrated`, the matching `Payouts` row are created in one Prisma `$transaction` — they succeed or fail together.
 - Emits `EVENTS.GROUP_TOKEN_RESERVED_FOR_DISBURSE` → this is what the chain layer (`chain.service.ts`/`evm-chain.service.ts`/`stellar-chain.service.ts`) listens for to actually assign/disburse on-chain.
 
+### Suggested allocations (`suggestAllocation`)
+
+`aa.jobs.beneficiary.suggest_allocation` takes `{ beneficiaryGroupId, totalTokensReserved? }` and returns `{ allocations: [{ beneficiaryId, amount }], total }` without saving anything. The formula comes from the `ALLOCATION_FORMULA_SETTINGS` setting; the formulas are in `allocation/formulas.ts`.
+
+- `family_size`: `base_amount + (members - base_family_members) * extra_per_member + extra_amount` for each beneficiary; `total` is the sum and `totalTokensReserved` is ignored. `members` is `extras.total_number_of_family_members`; missing, invalid or below the base adds nothing.
+- `equal` (or no setting): splits `totalTokensReserved` in whole numbers, leftovers in member order.
+
+Errors: `BENEFICIARY_GROUP_NOT_FOUND`, `UNKNOWN_ALLOCATION_FORMULA`, `INVALID_ALLOCATION_FORMULA_SETTINGS`, `ALLOCATION_TOTAL_TOO_SMALL`.
+
+### Saving allocations on reserve (`reserveTokenToGroup`)
+
+The reserve payload takes an optional `allocations: [{ beneficiaryId, amount }]`. It is read-only: the service recomputes the amounts and rejects with `ALLOCATIONS_OUTDATED` (before skip-old or any write) unless there is exactly one matching entry per non-deleted member and `totalTokensReserved` equals their sum. The amounts are stored in `BeneficiaryGroupTokens.allocations`. Without a list nothing is stored there and readers split equally.
+
+Every reservation also sets `Beneficiary.latestAssignedTokens` (that reservation's amount, rounded down; returned as `latestAssignedToken` by the token details action). `benTokens` stays the running total.
+
+Payouts (FSP, manual, vendor), token returns and `benTokensUpdate` read `allocations`; see [payouts-and-offramp.md](./payouts-and-offramp.md).
+
+Both columns (`BeneficiaryGroupTokens.allocations`, `Beneficiary.latestAssignedTokens`) come from the migration `20261229120340_dynamic_allocations`. Readers never parse `allocations` themselves: `getAllocations` (`allocation/allocation.ts`) returns the saved amount per member (0 for someone not listed), or `numberOfTokens / members` when nothing is saved.
+
 ## 2. Redemption types
 
 A redemption is a `BeneficiaryRedeem` row. Its `transactionType` (`PayoutTransactionType` enum) tells you which path moved the money:
@@ -41,4 +60,4 @@ Every vendor transaction list (`getVendorTransactions`) is keyed off `transactio
 - Group reserved + payout integrated with `PayoutType.FSP` → `payouts.service.ts: triggerPayout` → offramp → external FSP (fiat). See [payouts-and-offramp.md](./payouts-and-offramp.md).
 - Redemption is in-kind goods, not token/fiat → [inkinds.md](./inkinds.md).
 
-_Last updated: 2026-10-15_
+_Last updated: 2026-12-29_

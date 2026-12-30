@@ -21,6 +21,26 @@ OTP-gated (`verifyOtp(user.email, otp)` — this OTP is on the triggering *user*
 
 For `FSP` payouts, stashes `payoutTriggeredAt`/`payoutTriggeredBy` on `extras` (used later for the `group_gap` metric — trigger time to last-paid-beneficiary time). Then builds one `FSPPayoutDetails` per beneficiary (amount, wallet, bank details, phone, the offramp wallet address, `offrampType` from `payoutExtras.paymentProviderType`) and pushes them through `stellarTransferService.addBulkToTokenTransferQueue` — i.e. first move tokens **on-chain** to the offramp wallet, batched (see `stellar-transfer-batch.processor.ts` in chain-implementation.md), *then* the fiat leg below picks it up.
 
+## Per-beneficiary amounts
+
+A reservation may carry `allocations` (beneficiary uuid → amount); read it through `getAllocations` (`allocation/allocation.ts`), which falls back to the equal split when empty.
+
+- `fetchBeneficiaryPayoutDetails` (trigger, manual queue) and `fetchBeneficiariesWithIncompleteRedeems` use it. Retries reuse the `amount` on the `BeneficiaryRedeem` row.
+- A member who joined after the reservation has no saved amount: FSP payouts don't queue them, vendor jobs create no redeem or OTP for them, and completion checks and `totalSuccessRequests` leave them out (`countPayableMembers`).
+- With `allocations`, a part-paid payout's `totalSuccessAmount` sums the paid redeem amounts (`findAll` skips the Redis progress cache), the log download's "Actual Budget" is the redeem amount, and the "Payout Created" notification states the total.
+- `verifyManualPayout` (manual bank transfer) sends each matched wallet its own amount (`getAmountByWallet`), including someone who has since left the group. A matched wallet with no amount above 0 throws `PAYOUT_VERIFY_CANNOT_CALCULATE_TOKEN_AMOUNT` before any row is completed or queued.
+- Token returns (`completePayout` cancel and `skipOldPayoutForRemaining`) queue `amountByWallet` (`getReturnAmounts`) when `allocations` is set: each wallet returns at most its saved amount, and a wallet not listed (no amount above 0) returns nothing. Such jobs also carry `amountPerWallet: 0` so a worker on older code takes nothing; it still marks those rows `NO_BALANCE` and the chunk `COMPLETED`, so restart all workers together or avoid cancel and skip-old during a rollout. Without `allocations` the job carries `amountPerWallet` only, as before.
+- Return wallets are the members not already paid. Cancel reads AA's `beneficiaryToGroup`, which keeps people removed on the platform, so their saved amount is returned. Skip-old reads the platform group, so someone who left is not listed and their tokens stay in their wallet.
+- Vendor jobs (`vendor-cva-payout.processor.ts`) still carry the reservation total. With `allocations` the job fails, before any write or SMS, unless that total equals the saved sum; each member in AA's `beneficiaryToGroup` with a saved amount gets their own amount. That list keeps people removed on the platform, so they still get a redeem and OTP. Without `allocations` the job total is divided by the member count, as before.
+- `benTokensUpdate` adds each current member's saved amount (one `updateMany` per distinct amount, in one transaction). It only looks at a reservation with `isDisbursed: false`, which the `TOKEN_DISBURSED` emitters have already set to `true`, so it normally updates nothing (pre-existing).
+
+Known limits:
+
+- Skip-old misses people who left the group (see "Return wallets" above); cancel does not.
+- A completed payout shows the full reservation total even if someone who left was not paid.
+- Payout `_count.beneficiaries` includes people who joined after the reservation, so "successful x of N" may not reach N.
+- Vendor payouts look beneficiaries up by phone: two members sharing one get a single redeem row, and the payout cannot complete (pre-existing).
+
 ## FSP / offramp fiat leg
 
 ```
@@ -49,4 +69,4 @@ A variant of the FSP path for **bulk/treasury-level** cash transfers rather than
 
 `payout-logs-pdf.builder.ts` renders the downloadable payout log (`downloadPayoutLogs`) — joins `Payouts` → `BeneficiaryRedeem` → `Beneficiary`/`Vendor`, used for audit/reporting, not part of the money-movement path itself.
 
-_Last updated: 2026-10-15_
+_Last updated: 2026-12-29_
