@@ -970,10 +970,12 @@ export class BeneficiaryService {
       const disbursedTokens = tokenAssignedGroups.flatMap((g) =>
         g.tokensReserved.filter((t) => t.isDisbursed)
       );
+      console.log(disbursedTokens);
 
       for (const token of disbursedTokens) {
         // no payout created yet → still blocked
         if (!token.payoutId) {
+          console.log('No payout', token);
           tokenAssignedBenfWallet.push(benf.walletAddress);
           break;
         }
@@ -986,6 +988,7 @@ export class BeneficiaryService {
         }
 
         if (!payout || payout.status === 'NOT_STARTED') {
+          console.log('Not started', benf.walletAddress);
           tokenAssignedBenfWallet.push(benf.walletAddress);
           break;
         }
@@ -1130,14 +1133,14 @@ export class BeneficiaryService {
       );
       const remaining = wallets.filter((w) => !paid.has(w));
       const amountByWallet = allocations
-        ? getReturnAmounts(
-            { numberOfTokens, allocations },
-            members,
-            remaining
-          )
+        ? getReturnAmounts({ numberOfTokens, allocations }, members, remaining)
         : undefined;
       this.logger.log(
-        `[SkipOldPayout] payout=${payout.uuid} step 2/4 ${wallets.length} beneficiaries: ${paid.size} already paid (kept), ${remaining.length} remaining (to cancel + return); old reservation ${numberOfTokens} tokens => cap ${
+        `[SkipOldPayout] payout=${payout.uuid} step 2/4 ${
+          wallets.length
+        } beneficiaries: ${paid.size} already paid (kept), ${
+          remaining.length
+        } remaining (to cancel + return); old reservation ${numberOfTokens} tokens => cap ${
           amountByWallet ? 'saved amount' : amountPerWallet
         }/wallet`
       );
